@@ -1,0 +1,59 @@
+#pragma once
+
+#include "Kismet/BlueprintFunctionLibrary.h"
+#include "ALCTTerrain.generated.h"
+
+class ALandscape;
+class UMaterialInterface;
+class UStaticMesh;
+
+USTRUCT(BlueprintType)
+struct FALCTTerrainResult
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly, Category = "ALCT")
+    FString Error;
+
+    UPROPERTY(BlueprintReadOnly, Category = "ALCT")
+    int32 ChangedVertices = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "ALCT")
+    int32 WrittenRegions = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "ALCT")
+    int32 UpdatedComponents = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "ALCT")
+    int32 CollisionSamples = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "ALCT")
+    double MaxCollisionErrorCm = 0;
+};
+
+UCLASS()
+class UALCTTerrain final : public UBlueprintFunctionLibrary
+{
+    GENERATED_BODY()
+
+public:
+    UFUNCTION(BlueprintCallable, Category = "ALCT")
+    static ALandscape* CreateTerrain(FIntPoint Quads, FVector Origin, double CellCm,
+        const TArray<int32>& Samples, UMaterialInterface* Material);
+
+    UFUNCTION(BlueprintCallable, Category = "ALCT")
+    static FALCTTerrainResult UpdateTerrain(ALandscape* Terrain, FIntPoint Quads,
+        FVector Origin, double CellCm, const TArray<int32>& Samples);
+
+    UFUNCTION(BlueprintCallable, Category = "ALCT")
+    static FALCTTerrainResult CheckTerrain(ALandscape* Terrain, FIntPoint Quads,
+        FVector Origin, double CellCm, const TArray<int32>& Samples,
+        const TArray<FVector>& ExpectedCollision);
+
+    UFUNCTION(BlueprintCallable, Category = "ALCT")
+    static bool SetRoadSpline(AActor* Road, const TArray<FVector>& Points);
+
+    UFUNCTION(BlueprintCallable, Category = "ALCT")
+    static AActor* CreateInstanceGroup(UStaticMesh* Mesh, UMaterialInterface* Material,
+        const TArray<FTransform>& Instances, bool bBlocking);
+};

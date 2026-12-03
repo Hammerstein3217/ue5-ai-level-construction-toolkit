@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ALCT Geometry Operation Batch 2.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "request_id", "expected_revision", "ops"],
+  "properties": {
+    "schema_version": {"const": "2.0"},
+    "request_id": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,80}$"},
+    "expected_revision": {"type": "integer", "minimum": 0, "maximum": 998},
+    "ops": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/$defs/operation"}}
+  },
+  "$defs": {
+    "alias": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,43}$"},
+    "object_id": {
+      "anyOf": [{"$ref": "#/$defs/alias"}, {"type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"}]
+    },
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "position": {"$ref": "blockout-1.0.json#/$defs/location"},
+    "angle": {"$ref": "blockout-1.0.json#/$defs/angle"},
+    "asset": {"$ref": "blockout-1.0.json#/$defs/asset_path"},
+    "vec": {"type": "array", "minItems": 3, "maxItems": 3,
+            "items": {"type": "number", "minimum": -100000, "maximum": 100000}},
+    "shape": {
+      "oneOf": [
+        {"$ref": "blockout-1.0.json#/properties/objects/items/properties/shape"},
+        {"$ref": "#/$defs/tube"}, {"$ref": "#/$defs/sdf"}, {"$ref": "#/$defs/deform"}
+      ]
+    },
+    "tube": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "path_cm", "inner_radius_cm", "outer_radius_cm", "sides"],
+      "properties": {
+        "kind": {"const": "tube_sweep"},
+        "path_cm": {"type": "array", "minItems": 2, "maxItems": 64, "items": {"$ref": "#/$defs/vec"}},
+        "inner_radius_cm": {"type": "number", "minimum": 0.05, "maximum": 1000},
+        "outer_radius_cm": {"type": "number", "minimum": 0.1, "maximum": 1000},
+        "sides": {"type": "integer", "minimum": 8, "maximum": 48}
+      }
+    },
+    "sdf": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "field", "bounds_cm", "cell_cm"],
+      "properties": {
+        "kind": {"const": "sdf"},
+        "field": {"$ref": "#/$defs/field"},
+        "bounds_cm": {"type": "array", "minItems": 6, "maxItems": 6,
+                      "items": {"type": "number", "minimum": -10000, "maximum": 10000}},
+        "cell_cm": {"type": "number", "minimum": 0.1, "maximum": 1000}
+      }
+    },
+    "field": {
+      "type": "object", "additionalProperties": false, "required": ["op"],
+      "properties": {
+        "op": {"enum": ["sphere", "box", "union", "subtract", "intersect", "smooth_union"]},
+        "center_cm": {"$ref": "#/$defs/vec"}, "half_size_cm": {"$ref": "#/$defs/vec"},
+        "radius_cm": {"type": "number", "minimum": 0.1, "maximum": 10000},
+        "a": {"$ref": "#/$defs/field"}, "b": {"$ref": "#/$defs/field"}
+      },
+      "oneOf": [
+        {"properties": {"op": {"const": "sphere"}}, "required": ["center_cm", "radius_cm"],
+         "propertyNames": {"enum": ["op", "center_cm", "radius_cm"]}},
+        {"properties": {"op": {"const": "box"}}, "required": ["center_cm", "half_size_cm"],
+         "propertyNames": {"enum": ["op", "center_cm", "half_size_cm"]}},
+        {"properties": {"op": {"enum": ["union", "subtract", "intersect"]}}, "required": ["a", "b"],
+         "propertyNames": {"enum": ["op", "a", "b"]}},
+        {"properties": {"op": {"const": "smooth_union"}}, "required": ["a", "b", "radius_cm"],
+         "propertyNames": {"enum": ["op", "a", "b", "radius_cm"]}}
+      ]
+    },
+    "deform": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "base", "controls"],
+      "properties": {
+        "kind": {"const": "radial_deform"},
+        "base": {"oneOf": [{"$ref": "blockout-1.0.json#/$defs/mesh"}, {"$ref": "#/$defs/tube"}, {"$ref": "#/$defs/sdf"}]},
+        "controls": {
+          "type": "array", "minItems": 1, "maxItems": 16,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["center_cm", "radius_cm", "delta_cm"],
+            "properties": {
+              "center_cm": {"$ref": "#/$defs/vec"}, "delta_cm": {"$ref": "#/$defs/vec"},
+              "radius_cm": {"type": "number", "minimum": 0.1, "maximum": 100000}
+            }
+          }
+        }
+      }
+    },
+    "pose": {
+      "type": "object", "minProperties": 1, "additionalProperties": false,
+      "properties": {
+        "location_cm": {"$ref": "#/$defs/position"},
+        "yaw_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
+        "pitch_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
+        "roll_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
+        "parent": {"anyOf": [{"$ref": "#/$defs/alias"}, {"type": "null"}]},
+        "material_path": {"anyOf": [{"$ref": "#/$defs/asset"}, {"type": "null"}]}
+      }
+    },
+    "terrain_grid": {
+      "type": "object", "required": ["origin_cm", "quads", "cell_cm", "base_cm"],
+      "properties": {
+        "origin_cm": {"$ref": "#/$defs/position"},
+        "quads": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"enum": [63, 126, 189, 252]}},
+        "cell_cm": {"type": "number", "minimum": 100, "maximum": 1000},
+        "base_cm": {"type": "integer", "minimum": -32768, "maximum": 32767}
+      }
+    },
+    "terrain_patch": {
+      "type": "object", "required": ["mode", "bounds", "value_cm"],
+      "properties": {
+        "mode": {"enum": ["raise", "flatten"]},
+        "bounds": {"type": "array", "minItems": 4, "maxItems": 4,
+                   "items": {"type": "integer", "minimum": 0, "maximum": 252}},
+        "value_cm": {"type": "integer", "minimum": -32768, "maximum": 32767},
+        "falloff_cells": {"type": "integer", "minimum": 0, "maximum": 252}
+      }
+    },
+    "heightfield": {
+      "$ref": "#/$defs/terrain_grid", "required": ["patches"], "unevaluatedProperties": false,
+      "properties": {"patches": {"type": "array", "maxItems": 128,
+        "items": {"$ref": "#/$defs/terrain_patch", "unevaluatedProperties": false}}}
+    },
+    "operation": {
+      "type": "object", "required": ["op"], "unevaluatedProperties": false,
+      "oneOf": [
+        {
+          "required": ["id", "shape"], "properties": {
+            "op": {"const": "shape.define"}, "id": {"$ref": "#/$defs/alias"}, "shape": {"$ref": "#/$defs/shape"}
+          }
+        },
+        {
+          "required": ["target", "scope", "set"], "properties": {
+            "op": {"const": "shape.patch"}, "target": {"$ref": "#/$defs/object_id"},
+            "scope": {"enum": ["definition", "instance"]},
+            "set": {"type": "object", "minProperties": 1, "propertyNames": {"not": {"const": "kind"}}}
+          }
+        },
+        {
+          "required": ["id", "location_cm"], "properties": {
+            "id": {"$ref": "#/$defs/alias"}, "location_cm": {"$ref": "#/$defs/position"},
+            "yaw_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
+            "pitch_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
+            "roll_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
+            "parent": {"anyOf": [{"$ref": "#/$defs/alias"}, {"type": "null"}]},
+            "material_path": {"anyOf": [{"$ref": "#/$defs/asset"}, {"type": "null"}]}
+          },
+          "oneOf": [
+            {"required": ["definition"], "properties": {"op": {"const": "object.create"}, "definition": {"$ref": "#/$defs/alias"}}},
+            {"required": ["source"], "properties": {"op": {"const": "object.instance"}, "source": {"$ref": "#/$defs/object_id"}}}
+          ]
+        },
+        {
+          "required": ["target", "set"], "properties": {
+            "op": {"const": "object.transform"}, "target": {"$ref": "#/$defs/object_id"}, "set": {"$ref": "#/$defs/pose"}
+          }
+        },
+        {
+          "required": ["target"], "properties": {"op": {"const": "object.delete"}, "target": {"$ref": "#/$defs/object_id"}}
+        },
+        {
+          "required": ["target", "shape_sha256", "indices", "delta_cm"], "properties": {
+            "op": {"const": "mesh.move_vertices"}, "target": {"$ref": "#/$defs/object_id"}, "shape_sha256": {"$ref": "#/$defs/hash"},
+            "indices": {"type": "array", "minItems": 1, "maxItems": 8192, "uniqueItems": true,
+                        "items": {"type": "integer", "minimum": 0, "maximum": 8191}},
+            "delta_cm": {"$ref": "#/$defs/vec"}
+          }
+        },
+        {
+          "required": ["target", "shape_sha256", "index"], "properties": {
+            "op": {"const": "mesh.split_face"}, "target": {"$ref": "#/$defs/object_id"}, "shape_sha256": {"$ref": "#/$defs/hash"},
+            "index": {"type": "integer", "minimum": 0, "maximum": 16383}
+          }
+        },
+        {"$ref": "#/$defs/terrain_grid", "properties": {"op": {"const": "terrain.create"}}},
+        {"$ref": "#/$defs/terrain_patch", "properties": {"op": {"const": "terrain.patch"}}}
+      ]
+    }
+  }
+}

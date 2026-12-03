@@ -1,0 +1,624 @@
+"""Fixed job dispatcher for UnrealEditor-Cmd's PythonScript commandlet."""
+
+import os
+from pathlib import Path
+import sys
+import traceback
+
+import unreal as u
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from alct.blockout import BlockoutError, change_summary, digest, map_path, validate_plan
+from alct.editor import Editor, file_hash, read_path, terrain_transition, write_json
+from profile_geometry import build_profile, check_profile_collision, profile_bounds
+
+
+GAME_MODE = "/Game/AdvancedLocomotionV4/Blueprints/GameModes/ALS_GameMode_SP"
+PAWN = "/Game/AdvancedLocomotionV4/Blueprints/CharacterLogic/ALS_AnimMan_CharacterBP.ALS_AnimMan_CharacterBP_C"
+OWNER = "alct:owner:"
+OBJECT = "alct:object:"
+BASE = "alct:base:"
+PLAN = "alct:plan:"
+TAG_START = BASE + "start"
+
+
+def require(condition, code, message, ident=None):
+    if not condition:
+        raise BlockoutError(code, message, ident)
+
+
+def actor_subsystem():
+    return u.get_editor_subsystem(u.EditorActorSubsystem)
+
+
+def as_list(vector):
+    return [vector.x, vector.y, vector.z]
+
+
+def tags(actor):
+    return [str(tag) for tag in actor.tags]
+
+
+def rotation(obj):
+    return u.Rotator(pitch=obj.get("pitch_deg", 0), yaw=obj.get("yaw_deg", 0), roll=obj.get("roll_deg", 0))
+
+
+def world_partition(world):
+    try:
+        return "partitioned" if world.get_world_settings().get_editor_property("world_partition") else "unpartitioned"
+    except Exception:
+        return "unknown"
+
+
+def discover(world, plan_id):
+    objects, system, external = {}, {}, []
+    for actor in actor_subsystem().get_all_level_actors():
+        if actor == world.get_world_settings():
+            continue
+        present = tags(actor)
+        if OWNER + plan_id not in present:
+            external.append(actor)
+            continue
+        ids = [tag for tag in present if tag.startswith((OBJECT, BASE))]
+        require(len(ids) == 1, "OWNERSHIP_CONFLICT", f"Ambiguous ownership for {actor.get_name()}.")
+        key = ids[0]
+        index = system if key.startswith(BASE) else objects
+        key = key if index is system else key[len(OBJECT):]
+        require(key not in index, "OWNERSHIP_CONFLICT", f"Multiple actors use tag {key}.")
+        index[key] = actor
+    return objects, system, external
+
+
+def spawn(cls, location=None, rot=None):
+    actor = actor_subsystem().spawn_actor_from_class(
+        cls, location if location is not None else u.Vector(), rot if rot is not None else u.Rotator()
+    )
+    require(actor is not None, "SPAWN_FAILED", f"Could not spawn {cls.__name__}.")
+    return actor
+
+
+def player_start(plan, terrain):
+    if "player_start_cm" in plan:
+        return plan["player_start_cm"]
+    if terrain is None:
+        return [0, 0, 100]
+    if terrain["camps"]:
+        x, y, z = terrain["camps"][min(terrain["camps"])]
+    else:
+        from alct.terrain import HEIGHT_ZERO
+
+        qw, qh = terrain["quads"]
+        ox, oy, oz = terrain["origin_cm"]
+        gx, gy = qw // 2, qh // 2
+        x, y = ox + gx * terrain["cell_cm"], oy + gy * terrain["cell_cm"]
+        z = terrain["heights"][gy * (qw + 1) + gx] - HEIGHT_ZERO + oz
+    return [x, y, z + 125]
+
+
+def init_world(world, plan, terrain):
+    mode = u.EditorAssetLibrary.load_blueprint_class(GAME_MODE)
+    require(mode is not None, "PROJECT_INCOMPATIBLE", f"Missing AGLS GameMode {GAME_MODE}.")
+    world.get_world_settings().set_editor_property("default_game_mode", mode)
+    require(default_pawn(world) == PAWN, "PROJECT_INCOMPATIBLE", "Unexpected AGLS default pawn.")
+    for kind, cls, position, rot in (
+        ("start", u.PlayerStart, u.Vector(*player_start(plan, terrain)), None),
+        ("sun", u.DirectionalLight, None, u.Rotator(pitch=-45, yaw=-30)),
+        ("sky", u.SkyLight, None, None),
+        ("atmosphere", u.SkyAtmosphere, None, None),
+    ):
+        actor = spawn(cls, position, rot)
+        actor.set_actor_label("ALCT " + kind.title())
+        actor.set_folder_path("ALCT/Setup")
+        actor.tags = [OWNER + plan["plan_id"], BASE + kind]
+
+
+def default_pawn(world):
+    mode = world.get_world_settings().get_editor_property("default_game_mode")
+    pawn = u.get_default_object(mode).get_editor_property("default_pawn_class") if mode else None
+    return pawn.get_path_name() if pawn else None
+
+
+def verify_spawn_space(world, start):
+    from terrain_backend import world_trace
+
+    mode = world.get_world_settings().get_editor_property("default_game_mode")
+    pawn = u.get_default_object(mode).get_editor_property("default_pawn_class")
+    capsule = u.get_default_object(pawn).get_editor_property("capsule_component")
+    radius = capsule.get_unscaled_capsule_radius()
+    half_height = capsule.get_unscaled_capsule_half_height()
+    pos = start.get_actor_location()
+    feet = pos.z - half_height
+    low, high = feet - 100, feet
+
+    def sees_ground(height):
+        return world_trace(world, pos.x, pos.y, pos.z, height, [start]) is not None
+
+    require(sees_ground(low), "PLAYER_MISMATCH", "No collision beneath the landscape PlayerStart.")
+    require(not sees_ground(high), "PLAYER_MISMATCH", "Landscape overlaps the PlayerStart capsule.")
+    hit = u.SystemLibrary.capsule_trace_single(
+        world, pos, u.Vector(pos.x, pos.y, pos.z + 1), radius, half_height,
+        u.TraceTypeQuery.ECC_VISIBILITY, True, [start], u.DrawDebugTrace.NONE,
+    )
+    require(hit is None, "PLAYER_MISMATCH", "A collider intersects the landscape PlayerStart capsule.")
+    for _ in range(10):
+        middle = (low + high) / 2
+        if sees_ground(middle):
+            low = middle
+        else:
+            high = middle
+    return round(feet - high, 1)
+
+
+def mesh_class(obj):
+    classes = {"asset": u.StaticMeshActor, "anchor": u.TargetPoint}
+    return classes.get(obj["shape"]["kind"], u.DynamicMeshActor)
+
+
+def mesh_component(actor):
+    return actor.get_component_by_class(u.MeshComponent)
+
+
+def preflight_assets(plan):
+    result = {}
+    for obj in plan["objects"]:
+        references = []
+        if obj["shape"]["kind"] == "asset":
+            references.append((obj["shape"]["path"], u.StaticMesh, "Static Mesh"))
+        if "material_path" in obj:
+            references.append((obj["material_path"], u.MaterialInterface, "material"))
+        for path, asset_class, name in references:
+            if path not in result:
+                result[path] = u.load_asset(path)
+            require(isinstance(result[path], asset_class), "INVALID_ASSET", f"Expected a {name} at {path}.", obj["id"])
+    return result
+
+
+def populate_mesh(mesh, shape):
+    kind = shape["kind"]
+    options = u.GeometryScriptPrimitiveOptions()
+    origin = u.GeometryScriptPrimitiveOriginMode.CENTER
+    transform = u.Transform()
+    primitive = u.GeometryScript_Primitives
+    if kind == "box":
+        primitive.append_box(mesh, options, transform, *shape["size_cm"], origin=origin)
+    elif kind == "stairs":
+        depth, width, height = shape["size_cm"]
+        steps = shape["steps"]
+        primitive.append_linear_stairs(mesh, options, transform, width, height / steps, depth / steps, steps)
+        mesh.translate_mesh(u.Vector(-depth / 2, 0, 0))
+    elif kind == "sphere":
+        # UE counts both poles in steps_phi. An odd count includes the equator.
+        primitive.append_sphere_lat_long(mesh, options, transform, shape["radius_cm"], 17, 32, origin)
+    elif kind == "torus":
+        primitive.append_torus(
+            mesh, options, transform, u.GeometryScriptRevolveOptions(),
+            shape["major_radius_cm"], shape["minor_radius_cm"], 32, 16, origin,
+        )
+    elif kind in {"extrusion", "profile_loft"}:
+        build_profile(mesh, shape)
+    elif kind == "mesh":
+        buffers = u.GeometryScriptSimpleMeshBuffers()
+        vertices = shape["vertices_cm"]
+        buffers.set_editor_property("vertices", [u.Vector(*v) for v in vertices])
+        buffers.set_editor_property("uv0", [u.Vector2D(x / 100, y / 100) for x, y, _ in vertices])
+        buffers.set_editor_property("triangles", [u.IntVector(*f) for f in shape["triangles"]])
+        mesh.append_buffers_to_mesh(buffers)
+        u.GeometryScript_Normals.set_per_face_normals(mesh)
+
+
+def update_transform(actor, obj):
+    actor.set_actor_location_and_rotation(u.Vector(*obj["location_cm"]), rotation(obj), False, True)
+    actor.set_actor_label(obj["label"])
+
+
+def apply_attachment(actor, obj, actors):
+    current = actor.get_attach_parent_actor()
+    parent = actors.get(obj.get("parent_id"))
+    if parent is None:
+        if current:
+            rule = u.DetachmentRule.KEEP_WORLD
+            actor.detach_from_actor(rule, rule, rule)
+            update_transform(actor, obj)
+        return
+    if current != parent:
+        rule = u.AttachmentRule.KEEP_WORLD
+        require(actor.attach_to_actor(parent, "", rule, rule, rule, False),
+                "ATTACHMENT_FAILED", obj["label"], obj["id"])
+    root = actor.get_editor_property("root_component")
+    root.set_relative_location_and_rotation(u.Vector(*obj["location_cm"]), rotation(obj), False, True)
+
+
+def build_actor(actor, obj, assets, plan_id):
+    if actor is None:
+        actor = spawn(mesh_class(obj), u.Vector(*obj["location_cm"]), rotation(obj))
+    update_transform(actor, obj)
+    actor.set_folder_path("ALCT/Blockout")
+    actor.tags = [OWNER + plan_id, OBJECT + obj["id"]]
+    shape = obj["shape"]
+    if shape["kind"] == "anchor":
+        actor.get_editor_property("root_component").set_mobility(u.ComponentMobility.STATIC)
+        return actor
+    if "material_path" in obj:
+        mesh_component(actor).set_material(0, assets[obj["material_path"]])
+    if shape["kind"] == "asset":
+        component = actor.static_mesh_component
+        component.set_static_mesh(assets[shape["path"]])
+        component.set_collision_profile_name("BlockAll")
+        return actor
+    component = actor.get_dynamic_mesh_component()
+    component.set_deferred_collision_updates_enabled(True, False)
+    mesh = component.get_dynamic_mesh()
+    mesh.reset()
+    populate_mesh(mesh, shape)
+    require(mesh.get_triangle_count() > 0 and mesh.get_is_closed_mesh(), "GEOMETRY_FAILED", obj["label"], obj["id"])
+    component.set_collision_profile_name("BlockAll")
+    component.enable_complex_as_simple_collision()
+    component.set_deferred_collision_updates_enabled(False, True)
+    component.update_collision(False)
+    return actor
+
+
+def matches(first, second, tolerance=0.1):
+    return all(abs(a - b) <= tolerance for a, b in zip(first, second))
+
+
+def same_rotation(first, second):
+    for direction in (u.MathLibrary.get_forward_vector, u.MathLibrary.get_up_vector):
+        if not matches(as_list(direction(first)), as_list(direction(second)), 0.001):
+            return False
+    return True
+
+
+def bounds(actor):
+    center, extent = actor.get_actor_bounds(False)
+    return {"center_cm": as_list(center), "half_extent_cm": as_list(extent)}
+
+
+def mesh_bounds(shape):
+    kind = shape["kind"]
+    if kind in {"box", "stairs"}:
+        x, y, z = [v / 2 for v in shape["size_cm"]]
+        return [-x, -y, 0 if kind == "stairs" else -z], [x, y, z * 2 if kind == "stairs" else z]
+    if kind in {"sphere", "torus"}:
+        z = shape["radius_cm"] if kind == "sphere" else shape["minor_radius_cm"]
+        xy = z if kind == "sphere" else shape["major_radius_cm"] + z
+        return [-xy, -xy, -z], [xy, xy, z]
+    if kind == "mesh":
+        axes = list(zip(*shape["vertices_cm"]))
+        return [min(axis) for axis in axes], [max(axis) for axis in axes]
+    points, height = profile_bounds(shape)
+    xs, ys = zip(*points)
+    return [min(xs), min(ys), 0], [max(xs), max(ys), height]
+
+
+def check_dynamic(actor, obj):
+    component = actor.get_dynamic_mesh_component()
+    mesh = component.get_dynamic_mesh()
+    ident = obj["id"]
+    require(mesh.get_is_closed_mesh() and mesh.get_triangle_count() > 0, "GEOMETRY_FAILED", obj["label"], ident)
+    expected_min, expected_max = mesh_bounds(obj["shape"])
+    actual = mesh.get_mesh_bounding_box()
+    require(
+        matches(as_list(actual.min), expected_min) and matches(as_list(actual.max), expected_max),
+        "GEOMETRY_BOUNDS", f'{obj["label"]}: actual {actual}, expected {expected_min} through {expected_max}.', ident,
+    )
+    require(
+        component.is_query_collision_enabled()
+        and component.get_editor_property("collision_type") == u.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE,
+        "COLLISION_FAILED", obj["label"], ident,
+    )
+    tri = mesh.get_triangle_count()
+    if obj["shape"]["kind"] == "torus":
+        transform = actor.get_actor_transform()
+        height = obj["shape"]["minor_radius_cm"] + 25
+        ring_x = obj["shape"]["major_radius_cm"]
+
+        def trace(x):
+            start = u.MathLibrary.transform_location(transform, u.Vector(x, 0, height))
+            end = u.MathLibrary.transform_location(transform, u.Vector(x, 0, -height))
+            return component.line_trace_component(start, end, True, False)
+
+        require(trace(ring_x) and not trace(0), "COLLISION_FAILED", "Torus ring or central opening failed trace.", ident)
+    check_profile_collision(actor, component, obj["shape"], ident)
+    return tri
+
+
+def check_world(world, plan, terrain=None):
+    settings = world.get_world_settings()
+    require(PLAN + digest(plan) in tags(settings), "PLAN_MISMATCH", "Map does not record this exact plan.")
+    require(world_partition(world) == "unpartitioned", "UNSUPPORTED_CAPABILITY", "World Partition writes are unavailable.")
+    geometry = plan.get("backend") == "geometry"
+    if not geometry:
+        require(default_pawn(world) == PAWN, "PLAYER_MISMATCH", "The map does not use the AGLS default test pawn.")
+    actors, system, external = discover(world, plan["plan_id"])
+    require(set(actors) == {x["id"] for x in plan["objects"]}, "OWNERSHIP_CONFLICT", "Map actor IDs differ from the plan.")
+    require(not external, "EXTERNAL_EDIT", "The revision contains actors outside the ALCT plan.")
+    start = system.get(TAG_START)
+    require(geometry or (
+        isinstance(start, u.PlayerStart)
+        and matches(as_list(start.get_actor_location()), player_start(plan, terrain))),
+        "PLAYER_MISMATCH", "Expected AGLS PlayerStart transform.",
+    )
+    triangles = 0
+    torus_traces = 0
+    asset_count = 0
+    attachment_count = 0
+    opening_count = 0
+    recessed_count = 0
+    loft_count = 0
+    for obj in plan["objects"]:
+        ident = obj["id"]
+        actor = actors[ident]
+        require(isinstance(actor, mesh_class(obj)), "CLASS_MISMATCH", obj["label"], ident)
+        parent = actor.get_attach_parent_actor()
+        require(parent == actors.get(obj.get("parent_id")), "ATTACHMENT_FAILED", obj["label"], ident)
+        if parent:
+            attachment_count += 1
+            root = actor.get_editor_property("root_component")
+            location = root.get_editor_property("relative_location")
+            rot = root.get_editor_property("relative_rotation")
+        else:
+            location = actor.get_actor_location()
+            rot = actor.get_actor_rotation()
+        require(
+            actor.get_actor_label() == obj["label"]
+            and matches(as_list(location), obj["location_cm"], 0.01)
+            and same_rotation(rot, rotation(obj))
+            and matches(as_list(actor.get_actor_scale3d()), [1, 1, 1], 0.001),
+            "TRANSFORM_MISMATCH", obj["label"], ident,
+        )
+        if isinstance(actor, u.DynamicMeshActor):
+            triangles += check_dynamic(actor, obj)
+            torus_traces += obj["shape"]["kind"] == "torus"
+            opening_count += len(obj["shape"].get("holes_cm", []))
+            recessed_count += len(obj["shape"].get("recesses", []))
+            loft_count += obj["shape"]["kind"] == "profile_loft"
+        elif isinstance(actor, u.StaticMeshActor):
+            component = actor.static_mesh_component
+            mesh = component.get_editor_property("static_mesh")
+            require(
+                mesh and mesh.get_path_name().split(".")[0] == obj["shape"]["path"],
+                "ASSET_MISMATCH", obj["label"], ident,
+            )
+            asset_count += 1
+        if "material_path" in obj:
+            material = mesh_component(actor).get_material(0)
+            require(material and material.get_path_name().split(".")[0] == obj["material_path"],
+                    "MATERIAL_MISMATCH", obj["label"], ident)
+    result = {
+        "map": map_path(plan), "actor_count": len(actors), "asset_instances": asset_count,
+        "dynamic_triangles": triangles, "torus_collision_traces": torus_traces,
+        "profile_openings": opening_count, "profile_recesses": recessed_count,
+        "profile_lofts": loft_count, "attachments": attachment_count,
+        "external_loaded_actors": len(external), "default_pawn": None if geometry else PAWN,
+        "pie": "not_run",
+    }
+    if terrain is not None:
+        from terrain_backend import verify_terrain
+
+        result["terrain"] = verify_terrain(world, terrain, system)
+        result["spawn_floor_clearance_cm"] = verify_spawn_space(world, start)
+    if geometry:
+        from heightfield import TAG_HEIGHTFIELD, verify_heightfield
+
+        verified = verify_heightfield(plan.get("heightfield"), system.get(TAG_HEIGHTFIELD))
+        if verified is not None:
+            result["heightfield"] = verified
+    return result
+
+
+def load_level(editor, package):
+    path = editor.level_file(package)
+    require(path.is_file(), "MAP_NOT_FOUND", package)
+    world = u.EditorLoadingAndSavingUtils.load_map(str(path))
+    require(world and world.get_path_name().split(".")[0].lower() == package.lower(), "LOAD_FAILED", package)
+    return world
+
+
+def apply(editor, job):
+    plan = validate_plan(job["plan"])
+    geometry = plan.get("backend") == "geometry"
+    previous = job["previous"]
+    old_terrain, new_terrain = terrain_transition(previous, plan)
+    if new_terrain is not None:
+        require(digest(new_terrain) == job.get("terrain_sha256"), "STALE_STATE", "Landscape solve differs from preview.")
+    package = map_path(plan)
+    target = editor.level_file(package)
+    require(not target.exists(), "MAP_EXISTS", package)
+    source = None
+    assets = preflight_assets(plan)
+    if previous:
+        source = editor.level_file(map_path(previous))
+        require(file_hash(source) == job["base_sha256"], "STALE_STATE", str(source))
+        world = u.EditorLoadingAndSavingUtils.new_map_from_template(str(source), False)
+        require(world and world.get_path_name().startswith("/Temp/"), "LOAD_FAILED", str(source))
+        check_world(world, previous, old_terrain)
+    else:
+        world = u.EditorLoadingAndSavingUtils.new_blank_map(False)
+        require(world is not None, "LOAD_FAILED", "UE could not create a blank map.")
+    require(world_partition(world) == "unpartitioned", "UNSUPPORTED_CAPABILITY", "Expected a non-partitioned test map.")
+    with u.ScopedEditorTransaction("ALCT blockout revision") as transaction:
+        try:
+            if not previous and not geometry:
+                init_world(world, plan, new_terrain)
+            delta = change_summary(previous, plan)
+            actors, support, _ = discover(world, plan["plan_id"])
+            terrain_write = None
+            heightfield_write = None
+            if old_terrain is not None or new_terrain is not None:
+                from terrain_backend import apply_terrain
+
+                terrain_write = apply_terrain(
+                    old_terrain, new_terrain, support, OWNER + plan["plan_id"], actor_subsystem(), spawn
+                )
+            if "heightfield" in plan or (previous and "heightfield" in previous):
+                from heightfield import TAG_HEIGHTFIELD, apply_heightfield
+
+                heightfield_write = apply_heightfield(
+                    (previous or {}).get("heightfield"), plan.get("heightfield"), support.get(TAG_HEIGHTFIELD),
+                    OWNER + plan["plan_id"], actor_subsystem()
+                )
+            for ident in delta["remove"]:
+                require(actor_subsystem().destroy_actor(actors[ident]), "DELETE_FAILED", ident, ident)
+            spawn_point = player_start(plan, new_terrain)
+            if previous and not geometry and player_start(previous, old_terrain) != spawn_point:
+                support[TAG_START].set_actor_location(u.Vector(*spawn_point), False, True)
+            old_objects = {obj["id"]: obj for obj in previous["objects"]} if previous else {}
+            for obj in plan["objects"]:
+                ident = obj["id"]
+                if ident in delta["unchanged"]:
+                    continue
+                if ident in delta["update"]:
+                    actor = actors[ident]
+                    update_transform(actor, obj)
+                    if obj.get("material_path") != old_objects[ident].get("material_path"):
+                        mesh_component(actor).set_material(0, assets.get(obj.get("material_path")))
+                    continue
+                actor = actors.get(ident)
+                if actor is not None and not isinstance(actor, mesh_class(obj)):
+                    require(actor_subsystem().destroy_actor(actor), "DELETE_FAILED", obj["label"], ident)
+                    actor = None
+                if actor and "material_path" not in obj and "material_path" in old_objects[ident]:
+                    mesh_component(actor).set_material(0, None)
+                actors[ident] = build_actor(actor, obj, assets, plan["plan_id"])
+            for obj in plan["objects"]:
+                ident = obj["id"]
+                parent = obj.get("parent_id")
+                if ident not in delta["unchanged"] or parent in delta["rebuild"]:
+                    apply_attachment(actors[ident], obj, actors)
+            settings = world.get_world_settings()
+            settings.tags = [tag for tag in tags(settings) if not tag.startswith(PLAN)] + [PLAN + digest(plan)]
+            report = check_world(world, plan, new_terrain)
+            if terrain_write is not None:
+                report["terrain_write"] = terrain_write
+            if heightfield_write is not None:
+                report["heightfield_write"] = heightfield_write
+        except Exception:
+            transaction.cancel()
+            raise
+
+    require(not target.exists(), "MAP_EXISTS", package)
+    if source:
+        require(file_hash(source) == job["base_sha256"], "STALE_STATE", str(source))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    require(u.EditorLoadingAndSavingUtils.save_map(world, package), "SAVE_FAILED", package)
+    return report
+
+
+def inspect_world(world, job):
+    rows = []
+    actors = sorted(actor_subsystem().get_all_level_actors(), key=lambda actor: actor.get_path_name())
+    counts = {"generated": 0, "protected": 0, "landscapes_loaded": 0}
+    box = job["bounds_cm"]
+    for actor in actors:
+        actor_bounds = bounds(actor)
+        if box and any(
+            center + extent < lower or center - extent > upper
+            for center, extent, lower, upper in zip(
+                actor_bounds["center_cm"], actor_bounds["half_extent_cm"], box[:3], box[3:]
+            )
+        ):
+            continue
+        names = tags(actor)
+        owned = any(tag.startswith(OWNER) for tag in names)
+        counts["generated" if owned else "protected"] += 1
+        counts["landscapes_loaded"] += isinstance(actor, u.LandscapeProxy)
+        rows.append((actor, owned, actor_bounds))
+    offset, limit = job["offset"], job["limit"]
+    page = []
+    for actor, owned, actor_bounds in rows[offset:offset + limit]:
+        item = {
+            "name": actor.get_actor_label(),
+            "class": actor.get_class().get_name(),
+            "path": actor.get_path_name(),
+            "protection": "generated_tag" if owned else "protected",
+            "bounds": actor_bounds,
+        }
+        source_id = next((tag[len(OBJECT):] for tag in tags(actor) if tag.startswith(OBJECT)), None)
+        if source_id:
+            item["object_id"] = source_id
+        meshes = set()
+        for component in actor.get_components_by_class(u.StaticMeshComponent):
+            mesh = component.get_editor_property("static_mesh")
+            if mesh:
+                meshes.add(mesh.get_path_name().split(".")[0])
+        if meshes:
+            item["static_meshes"] = sorted(meshes)[:4]
+            item["static_mesh_count"] = len(meshes)
+        parent = actor.get_attach_parent_actor()
+        if parent:
+            item["attached_to"] = parent.get_actor_label()
+        page.append(item)
+    partition = world_partition(world)
+    return {
+        "map": job["map"], "world_partition": partition,
+        "world_coverage": "loaded_actors_only", "counts": counts, "actors": page,
+        "query_bounds_cm": box,
+        "next_offset": offset + limit if offset + limit < len(rows) else None,
+    }
+
+
+def trace_geometry(world, ray):
+    hit = u.SystemLibrary.line_trace_single(
+        world, u.Vector(*ray["start_cm"]), u.Vector(*ray["end_cm"]),
+        u.TraceTypeQuery.ECC_VISIBILITY, True, [], u.DrawDebugTrace.NONE,
+    )
+    if hit is None:
+        return None
+    result = hit.to_tuple()
+    actor = result[9]
+    source_id = next((tag[len(OBJECT):] for tag in tags(actor) if tag.startswith(OBJECT)), None) if actor else None
+    return {"object_id": source_id, "position_cm": as_list(result[5]), "normal": as_list(result[7]),
+            "name": actor.get_actor_label() if actor else None}
+
+
+def dispatch(job):
+    editor = Editor(job["project"], None)
+    require(Path(u.Paths.get_project_file_path()).resolve() == editor.project, "WRONG_PROJECT", str(editor.project))
+    action = job["action"]
+    if action == "photo_bake":
+        from photo_asset import bake_photo_asset
+
+        return bake_photo_asset(job, editor)
+    if action == "apply":
+        return apply(editor, job)
+    if action == "verify":
+        plan = validate_plan(job["plan"])
+        _, terrain = terrain_transition(None, plan)
+        return check_world(load_level(editor, map_path(plan)), plan, terrain)
+    if action == "inspect":
+        return inspect_world(load_level(editor, job["map"]), job)
+    if action == "geometry_raycast":
+        world = load_level(editor, job["map"])
+        return {"source": "ue_visibility_collision", "hits": [trace_geometry(world, ray) for ray in job["rays"]]}
+    if action == "probe":
+        require(hasattr(u, "ALCTEditorProbe"), "NATIVE_MODULE_UNAVAILABLE", "Build the optional ALCTEditor plugin.")
+        world = u.EditorLoadingAndSavingUtils.new_blank_map(False)
+        require(world is not None, "LOAD_FAILED", "UE could not create a temporary probe world.")
+        result = u.ALCTEditorProbe.probe_transient_world()
+        return {
+            "engine": u.SystemLibrary.get_engine_version(),
+            "landscape": result.landscape_status,
+            "layer_write_readback": result.layer_write_readback,
+            "base_layer_preserved": result.base_layer_preserved,
+            "undo_restored_actor": result.undo_restored_actor,
+        }
+    raise BlockoutError("UNKNOWN_JOB", action)
+
+
+def main():
+    request = Path(os.environ["ALCT_JOB"])
+    try:
+        response = {"ok": True, "data": dispatch(read_path(request))}
+    except BlockoutError as exc:
+        u.log_warning(str(exc))
+        response = {"ok": False, "error": exc.details}
+    except Exception as exc:
+        u.log_warning(traceback.format_exc())
+        response = {"ok": False, "error": {"code": "EDITOR_EXCEPTION", "message": str(exc)}}
+    write_json(request.with_name("response.json"), response)
+
+
+if __name__ == "__main__":
+    main()

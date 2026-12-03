@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ALCT Blockout Plan 1.0",
+  "type": "object",
+  "required": ["schema_version", "plan_id", "revision", "objects"],
+  "additionalProperties": false,
+  "if": {"not": {"anyOf": [{"required": ["terrain"]}, {"required": ["backend"]}]}},
+  "then": {"properties": {"objects": {"minItems": 1}}},
+  "dependentSchemas": {
+    "backend": {"not": {"anyOf": [{"required": ["terrain"]}, {"required": ["player_start_cm"]}]}},
+    "heightfield": {"required": ["backend"]}
+  },
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "plan_id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}$"},
+    "revision": {"type": "integer", "minimum": 1, "maximum": 999},
+    "player_start_cm": {"$ref": "#/$defs/location"},
+    "terrain": {"$ref": "terrain-1.0.json"},
+    "backend": {"const": "geometry"},
+    "heightfield": {"$ref": "geometry-2.0.json#/$defs/heightfield"},
+    "objects": {
+      "type": "array", "maxItems": 200,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "label", "location_cm", "shape"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"},
+          "label": {"type": "string", "minLength": 1, "maxLength": 80},
+          "location_cm": {"$ref": "#/$defs/location"},
+          "yaw_deg": {"$ref": "#/$defs/angle"},
+          "pitch_deg": {"$ref": "#/$defs/angle"},
+          "roll_deg": {"$ref": "#/$defs/angle"},
+          "parent_id": {"type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"},
+          "material_path": {"$ref": "#/$defs/asset_path"},
+          "shape": {
+            "oneOf": [
+              {
+                "type": "object", "additionalProperties": false, "required": ["kind", "size_cm"],
+                "properties": {"kind": {"const": "box"}, "size_cm": {"$ref": "#/$defs/size"}}
+              },
+              {
+                "type": "object", "additionalProperties": false, "required": ["kind", "size_cm", "steps"],
+                "properties": {
+                  "kind": {"const": "stairs"},
+                  "size_cm": {"$ref": "#/$defs/size"},
+                  "steps": {"type": "integer", "minimum": 1, "maximum": 64}
+                }
+              },
+              {
+                "type": "object", "additionalProperties": false, "required": ["kind", "radius_cm"],
+                "properties": {"kind": {"const": "sphere"}, "radius_cm": {"$ref": "#/$defs/radius"}}
+              },
+              {
+                "type": "object", "additionalProperties": false,
+                "required": ["kind", "major_radius_cm", "minor_radius_cm"],
+                "properties": {
+                  "kind": {"const": "torus"},
+                  "major_radius_cm": {"$ref": "#/$defs/radius"},
+                  "minor_radius_cm": {"type": "number", "minimum": 1, "maximum": 49999}
+                }
+              },
+              {
+                "type": "object", "additionalProperties": false,
+                "required": ["kind", "outline_cm", "height_cm"],
+                "properties": {
+                  "kind": {"const": "extrusion"},
+                  "outline_cm": {"$ref": "#/$defs/outline"},
+                  "holes_cm": {"type": "array", "maxItems": 24, "items": {"$ref": "#/$defs/outline"}},
+                  "recesses": {"$ref": "#/$defs/recesses"},
+                  "height_cm": {"type": "number", "minimum": 0.05, "maximum": 100000}
+                }
+              },
+              {
+                "type": "object", "additionalProperties": false, "required": ["kind", "sections"],
+                "properties": {
+                  "kind": {"const": "profile_loft"},
+                  "sections": {
+                    "type": "array", "minItems": 2, "maxItems": 16,
+                    "items": {
+                      "type": "object", "additionalProperties": false, "required": ["z_cm", "outline_cm"],
+                      "properties": {
+                        "z_cm": {"type": "number", "minimum": 0, "maximum": 100000},
+                        "outline_cm": {"$ref": "#/$defs/outline"}
+                      }
+                    }
+                  },
+                  "holes_cm": {"type": "array", "maxItems": 24, "items": {"$ref": "#/$defs/outline"}},
+                  "recesses": {"$ref": "#/$defs/recesses"}
+                }
+              },
+              {
+                "type": "object", "additionalProperties": false, "required": ["kind", "path"],
+                "properties": {
+                  "kind": {"const": "asset"},
+                  "path": {"$ref": "#/$defs/asset_path"}
+                }
+              },
+              {"$ref": "#/$defs/mesh"},
+              {
+                "type": "object", "additionalProperties": false, "required": ["kind"],
+                "properties": {"kind": {"const": "anchor"}}
+              }
+            ]
+          }
+        },
+        "if": {"properties": {"shape": {"properties": {"kind": {"const": "anchor"}}}}},
+        "then": {"not": {"required": ["material_path"]}}
+      }
+    }
+  },
+  "$defs": {
+    "mesh": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "vertices_cm", "triangles"],
+      "properties": {
+        "kind": {"const": "mesh"},
+        "vertices_cm": {
+          "type": "array", "minItems": 4, "maxItems": 8192,
+          "items": {"type": "array", "minItems": 3, "maxItems": 3,
+                    "items": {"type": "number", "minimum": -100000, "maximum": 100000}}
+        },
+        "triangles": {
+          "type": "array", "minItems": 4, "maxItems": 16384,
+          "items": {"type": "array", "minItems": 3, "maxItems": 3, "uniqueItems": true,
+                    "items": {"type": "integer", "minimum": 0, "maximum": 8191}}
+        }
+      }
+    },
+    "recesses": {
+      "type": "array", "maxItems": 24,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["outline_cm", "depth_cm", "side"],
+        "properties": {
+          "outline_cm": {"$ref": "#/$defs/outline"},
+          "depth_cm": {"type": "number", "minimum": 0.05, "maximum": 99999.95},
+          "side": {"enum": ["start", "end"]}
+        }
+      }
+    },
+    "angle": {"type": "number", "minimum": -180, "maximum": 180, "default": 0},
+    "asset_path": {"type": "string", "maxLength": 240, "pattern": "^/[A-Za-z0-9_]+(/[A-Za-z0-9_]+)+$"},
+    "outline": {
+      "type": "array", "minItems": 3, "maxItems": 192,
+      "items": {
+        "type": "array", "minItems": 2, "maxItems": 2,
+        "items": {"type": "number", "minimum": -100000, "maximum": 100000}
+      }
+    },
+    "location": {
+      "type": "array", "minItems": 3, "maxItems": 3,
+      "items": {"type": "number", "minimum": -1000000, "maximum": 1000000}
+    },
+    "size": {
+      "type": "array", "minItems": 3, "maxItems": 3,
+      "items": {"type": "number", "minimum": 1, "maximum": 100000}
+    },
+    "radius": {"type": "number", "minimum": 1, "maximum": 50000}
+  }
+}

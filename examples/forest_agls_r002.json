@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "plan_id": "forest_agls",
+  "revision": 2,
+  "player_start_cm": [-22400, -19960, 1095],
+  "objects": [
+    {"id": "33000000-0000-4000-8000-000000000001", "label": "Camp A Supply Marker", "location_cm": [-22750, -20650, 1060], "shape": {"kind": "box", "size_cm": [220, 160, 120]}},
+    {"id": "33000000-0000-4000-8000-000000000002", "label": "Camp B Supply Marker", "location_cm": [480, 1500, 3660], "shape": {"kind": "box", "size_cm": [220, 160, 120]}},
+    {"id": "33000000-0000-4000-8000-000000000003", "label": "Camp C Supply Marker", "location_cm": [21970, 18160, 6160], "shape": {"kind": "box", "size_cm": [220, 160, 120]}}
+  ],
+  "terrain": {
+    "origin_cm": [-30240, -30240, 0],
+    "quads": [252, 252],
+    "cell_cm": 240,
+    "seed": 42,
+    "elevation_cm": [0, 7000],
+    "noise_cm": 380,
+    "material": "/Game/Game/Materials/Props/Environment_Landscape_Mat_Inst",
+    "avoid_cells": [[68, 72, 81, 91]],
+    "camps": [
+      {"id": "camp_a", "cell": [36, 41], "elevation_cm": 1000, "radius_cm": 2100, "blend_cm": 3600},
+      {"id": "camp_b", "cell": [124, 135], "elevation_cm": 3600, "radius_cm": 2400, "blend_cm": 4200},
+      {"id": "camp_c", "cell": [215, 205], "elevation_cm": 6100, "radius_cm": 2200, "blend_cm": 5800}
+    ],
+    "roads": [
+      {"id": "road_ab", "from": "camp_a", "to": "camp_b", "width_cm": 600, "max_grade": 0.12, "blend_cm": 680},
+      {"id": "road_bc", "from": "camp_b", "to": "camp_c", "width_cm": 600, "max_grade": 0.12, "blend_cm": 680}
+    ]
+  }
+}

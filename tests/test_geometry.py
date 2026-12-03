@@ -1,0 +1,83 @@
+import unittest
+
+from alct.blockout import BlockoutError, canonical, digest
+from alct.evaluator import evaluate
+from alct.geometry import blank, next_content
+from alct.heightfield import HEIGHT_ZERO, heights, sample
+
+
+TETRA = {"kind": "mesh", "vertices_cm": [[0, 0, 0], [100, 0, 0], [0, 100, 0], [0, 0, 100]],
+         "triangles": [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]]}
+
+
+def change(content, request, *operations):
+    return next_content("unit", content, {"schema_version": "2.0", "expected_revision": 0,
+                                          "request_id": request, "ops": list(operations)})
+
+
+class GeometryTests(unittest.TestCase):
+    def test_patch_by_uuid_isolated_and_source_retained(self):
+        state = change(blank(), "initial",
+                       {"op": "shape.define", "id": "common", "shape": {"kind": "sphere", "radius_cm": 80}},
+                       {"op": "object.create", "id": "a", "definition": "common", "location_cm": [0, 0, 0]},
+                       {"op": "object.instance", "id": "b", "source": "a", "location_cm": [200, 0, 0]})
+        identity = state["objects"]["a"]["uuid"]
+        edited = change(state, "isolated",
+                        {"op": "shape.patch", "target": identity, "scope": "instance", "set": {"radius_cm": 82}},
+                        {"op": "shape.patch", "target": identity, "scope": "instance", "set": {"radius_cm": 84}})
+        self.assertEqual(len(edited["definitions"]), 2)
+        self.assertEqual(edited["objects"]["a"]["uuid"], identity)
+        self.assertEqual(edited["definitions"][edited["objects"]["a"]["definition"]]["radius_cm"], 84)
+        self.assertEqual(edited["definitions"][edited["objects"]["b"]["definition"]]["radius_cm"], 80)
+        self.assertEqual(state["objects"]["a"]["definition"], "common")
+
+    def test_topology_stale_selection(self):
+        state = change(blank(), "initial",
+                       {"op": "shape.define", "id": "mesh", "shape": TETRA},
+                       {"op": "object.create", "id": "mesh", "definition": "mesh", "location_cm": [0, 0, 0]})
+        op = {"op": "mesh.split_face", "target": "mesh", "index": 2, "shape_sha256": digest(TETRA)}
+        edited = change(state, "split", op)
+        new = edited["definitions"][edited["objects"]["mesh"]["definition"]]
+        self.assertEqual((len(new["vertices_cm"]), len(new["triangles"])), (5, 6))
+        with self.assertRaises(BlockoutError) as caught:
+            change(edited, "old_selection", op)
+        self.assertEqual(caught.exception.details["code"], "STALE_SELECTION")
+        self.assertEqual(caught.exception.details["op_index"], 0)
+
+    def test_radial_deformation_keeps_unaffected_vertices_and_topology(self):
+        generated = evaluate({"kind": "radial_deform", "base": TETRA,
+                              "controls": [{"center_cm": [0, 0, 100], "radius_cm": 60, "delta_cm": [0, 0, 20]}]})
+        self.assertEqual(generated["vertices_cm"][:3], TETRA["vertices_cm"][:3])
+        self.assertEqual(generated["vertices_cm"][3], [0, 0, 120])
+        self.assertEqual(generated["triangles"], TETRA["triangles"])
+
+    def test_sdf_clipping_and_budget(self):
+        shape = {"kind": "sdf", "field": {"op": "sphere", "center_cm": [0, 0, 0], "radius_cm": 12},
+                 "bounds_cm": [-10, -10, -10, 10, 10, 10], "cell_cm": 2}
+        for variant, code in ((shape, "SDF_CLIPPED"), ({**shape, "cell_cm": 0.1}, "BUDGET_EXCEEDED")):
+            with self.assertRaises(BlockoutError) as caught:
+                evaluate(variant)
+            self.assertEqual(caught.exception.details["code"], code)
+
+    def test_terrain_patch_range_and_failed_batch_does_not_change_source(self):
+        state = change(blank(), "ground",
+                       {"op": "terrain.create", "origin_cm": [0, 0, 0], "quads": [63, 63],
+                        "cell_cm": 100, "base_cm": 20})
+        patch = {"op": "terrain.patch", "mode": "raise", "bounds": [10, 10, 12, 12],
+                 "value_cm": 10, "falloff_cells": 1}
+        edited = change(state, "patch", patch)
+        grid = heights(canonical(edited["heightfield"]))
+        self.assertEqual(grid[11 * 64 + 11], HEIGHT_ZERO + 30)
+        self.assertEqual(grid[10 * 64 + 10], HEIGHT_ZERO + 20)
+        station = sample(edited["heightfield"], [1050, 1050])
+        self.assertEqual(station["height_cm"], 22.5)
+        self.assertGreater(station["slope_deg"], 0)
+        with self.assertRaises(BlockoutError) as caught:
+            change(state, "overflow", patch, {**patch, "value_cm": 32767})
+        self.assertEqual(caught.exception.details["op_index"], 1)
+        self.assertEqual(state["heightfield"]["patches"], [])
+
+    def test_unimplemented_operation_is_explicit(self):
+        with self.assertRaises(BlockoutError) as caught:
+            change(blank(), "invalid", {"op": "layout.plan"})
+        self.assertEqual(caught.exception.details["code"], "UNSUPPORTED_CAPABILITY")

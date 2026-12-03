@@ -1,0 +1,10 @@
+{
+  "schema_version": "2.0",
+  "request_id": "initial-shapes",
+  "expected_revision": 0,
+  "ops": [
+    {"op": "shape.define", "id": "ring", "shape": {"kind": "torus", "major_radius_cm": 100, "minor_radius_cm": 25}},
+    {"op": "object.create", "id": "ring_a", "definition": "ring", "location_cm": [0, 0, 150]},
+    {"op": "object.instance", "id": "ring_b", "source": "ring_a", "location_cm": [400, 0, 150]}
+  ]
+}

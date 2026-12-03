@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "plan_id": "blockout_lab",
+  "revision": 2,
+  "player_start_cm": [0, -690, 92],
+  "objects": [
+    {"id": "11000000-0000-4000-8000-000000000001", "label": "Floor", "location_cm": [0, 0, -15], "shape": {"kind": "box", "size_cm": [2000, 1800, 30]}},
+    {"id": "11000000-0000-4000-8000-000000000002", "label": "West wall", "location_cm": [-980, 0, 200], "shape": {"kind": "box", "size_cm": [40, 1800, 400]}},
+    {"id": "11000000-0000-4000-8000-000000000003", "label": "East wall", "location_cm": [980, 0, 200], "shape": {"kind": "box", "size_cm": [40, 1800, 400]}},
+    {"id": "11000000-0000-4000-8000-000000000004", "label": "North wall", "location_cm": [0, 880, 200], "shape": {"kind": "box", "size_cm": [1920, 40, 400]}},
+    {"id": "11000000-0000-4000-8000-000000000005", "label": "South wall west", "location_cm": [-545, -880, 200], "shape": {"kind": "box", "size_cm": [830, 40, 400]}},
+    {"id": "11000000-0000-4000-8000-000000000006", "label": "South wall east", "location_cm": [545, -880, 200], "shape": {"kind": "box", "size_cm": [830, 40, 400]}},
+    {"id": "11000000-0000-4000-8000-000000000007", "label": "Door lintel", "location_cm": [0, -880, 330], "shape": {"kind": "box", "size_cm": [260, 40, 140]}},
+    {"id": "11000000-0000-4000-8000-000000000008", "label": "Roof", "location_cm": [0, 0, 420], "shape": {"kind": "box", "size_cm": [2060, 1860, 40]}},
+    {"id": "11000000-0000-4000-8000-000000000009", "label": "Six-step stair", "location_cm": [340, 575, 0], "shape": {"kind": "stairs", "size_cm": [240, 240, 90], "steps": 6}},
+    {"id": "11000000-0000-4000-8000-00000000000a", "label": "Raised platform", "location_cm": [700, 575, 45], "shape": {"kind": "box", "size_cm": [480, 420, 90]}},
+    {"id": "11000000-0000-4000-8000-00000000000b", "label": "Torus", "location_cm": [-540, -440, 140], "yaw_deg": 25, "shape": {"kind": "torus", "major_radius_cm": 140, "minor_radius_cm": 42}},
+    {"id": "11000000-0000-4000-8000-00000000000c", "label": "Sphere", "location_cm": [680, -405, 100], "shape": {"kind": "sphere", "radius_cm": 100}},
+    {"id": "11000000-0000-4000-8000-00000000000d", "label": "Concave footprint", "location_cm": [-650, 310, 0], "shape": {"kind": "extrusion", "outline_cm": [[0, 0], [300, 0], [300, 100], [100, 100], [100, 260], [0, 260]], "height_cm": 120}},
+    {"id": "11000000-0000-4000-8000-00000000000e", "label": "Shared crate A", "location_cm": [-220, 740, 50], "shape": {"kind": "asset", "path": "/Engine/BasicShapes/Cube"}},
+    {"id": "11000000-0000-4000-8000-00000000000f", "label": "Shared crate B", "location_cm": [-95, 740, 50], "shape": {"kind": "asset", "path": "/Engine/BasicShapes/Cube"}}
+  ]
+}

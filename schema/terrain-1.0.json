@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ALCT Landscape and roads",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["origin_cm", "quads", "cell_cm", "seed", "elevation_cm", "noise_cm", "camps", "roads"],
+  "properties": {
+    "origin_cm": {"$ref": "#/$defs/origin"},
+    "quads": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": {"enum": [63, 126, 189, 252]}
+    },
+    "cell_cm": {"type": "integer", "minimum": 100, "maximum": 1000},
+    "seed": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "elevation_cm": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": {"type": "number", "minimum": -1030000, "maximum": 1030000}
+    },
+    "noise_cm": {"type": "number", "minimum": 0, "maximum": 4000},
+    "material": {"type": "string", "maxLength": 240, "pattern": "^/[A-Za-z0-9_]+(/[A-Za-z0-9_]+)+$"},
+    "avoid_cells": {
+      "type": "array", "maxItems": 16,
+      "items": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"$ref": "#/$defs/gridIndex"}}
+    },
+    "camps": {
+      "type": "array", "maxItems": 12,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "cell", "elevation_cm", "radius_cm", "blend_cm"],
+        "properties": {
+          "id": {"$ref": "#/$defs/slug"},
+          "cell": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/gridIndex"}},
+          "elevation_cm": {"type": "integer", "minimum": -1030000, "maximum": 1030000},
+          "radius_cm": {"type": "number", "minimum": 200, "maximum": 20000},
+          "blend_cm": {"type": "number", "minimum": 100, "maximum": 20000}
+        }
+      }
+    },
+    "roads": {
+      "type": "array", "maxItems": 16,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "from", "to", "width_cm", "max_grade", "blend_cm"],
+        "properties": {
+          "id": {"$ref": "#/$defs/slug"},
+          "from": {"$ref": "#/$defs/slug"},
+          "to": {"$ref": "#/$defs/slug"},
+          "width_cm": {"type": "number", "minimum": 200, "maximum": 2000},
+          "blend_cm": {"type": "number", "minimum": 100, "maximum": 8000},
+          "max_grade": {"type": "number", "minimum": 0.01, "maximum": 0.5},
+          "cut_fill_cm": {"type": "number", "minimum": 0, "maximum": 1500, "default": 250}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "slug": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}$"},
+    "gridIndex": {"type": "integer", "minimum": 0, "maximum": 252},
+    "origin": {
+      "type": "array", "minItems": 3, "maxItems": 3,
+      "items": {"type": "integer", "minimum": -1000000, "maximum": 1000000}
+    }
+  }
+}

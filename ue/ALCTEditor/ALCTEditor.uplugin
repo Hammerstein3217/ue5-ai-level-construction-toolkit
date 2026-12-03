@@ -1,0 +1,13 @@
+{
+  "FileVersion": 3,
+  "Version": 3,
+  "VersionName": "0.3",
+  "FriendlyName": "AI Level Construction Toolkit Editor",
+  "Description": "Native UE editor terrain construction and capability probes for ALCT.",
+  "Category": "Editor",
+  "EnabledByDefault": false,
+  "CanContainContent": false,
+  "Modules": [
+    {"Name": "ALCTEditor", "Type": "Editor", "LoadingPhase": "Default"}
+  ]
+}

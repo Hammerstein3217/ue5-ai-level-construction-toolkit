@@ -4,11 +4,24 @@ ALCT 的目标是成为 AI 可直接调用的 UE5 白盒几何编辑工具（可
 
 **新版开发规格（Codex 接手入口）：[docs/spec.md](docs/spec.md)**。文档区分目标能力与已实现功能，要求先审计现有代码，再增量开发，不盲目重写。
 
-## 当前仓库已记录的原型
+## 当前可用入口
 
-原 README 记录了 UE 无关的早期 Python 原型：计划基本校验、道路坡度理论下界及简单依赖影响提示。影响提示不完整，不能用于执行更新；理论下界不证明路线可行。这些属于旧版规划方向的兼容功能，不再是新版几何内核的必经路径。实际工作区的 UE 插件、桥接及实验能力须由 Codex 审计验证，不能从目标规格推断已实现。
+在 AGLS 工程中用 `python -m alct geometry` 操作独立的几何文档。输入是带版本的 JSON 批次，覆盖参数形体、凹轮廓与孔洞、放样、空心扫掠、SDF 组合、局部形变、显式网格编辑和独立 Landscape 高度场。源定义、独立对象与 UE 地图修订可以查询，并通过修订记录撤销、重做和续改。
 
-原型需要 Python 3.9+，无第三方依赖。在本目录运行：
+Windows / UE 5.8.4 的预编译下载包含原生编辑器插件、Python 命令行、操作手册和示例。[GitHub Releases](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases)
+
+| 入口 | 用途 |
+|---|---|
+| [几何操作手册](docs/geometry-workflow.md) | 环境配置、最小示例、坐标与提交约定 |
+| [操作批次 schema](schema/geometry-2.0.json) | 输入格式和白名单 |
+| [能力审计与测试矩阵](docs/kernel-audit.md) | 已实现、待完善、扩展和真实 UE 验收证据 |
+| `python -m alct capabilities` | 查询操作、形状和后端能力 |
+
+## 兼容入口
+
+旧 `validate`、`road-bounds` 和 `diff` 保留早期 LevelPlan 能力。`blockout` 保留 AGLS 白盒描述和只读场景检视。`photo-prop`、森林、营地和道路规则作为上层扩展，与几何操作协议独立。
+
+Python 验证器无需第三方依赖，已用 UE 自带的 Python 3.11 验证。在仓库根目录运行以下命令。
 
 ```sh
 python3 -m alct capabilities

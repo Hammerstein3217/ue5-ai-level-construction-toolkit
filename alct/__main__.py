@@ -1,23 +1,202 @@
-import argparse, json, sys
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+from .blockout import BlockoutError, SHAPES, load_json, map_path, validate_plan, vector
 from .core import validate, road_bounds, affected
+from .editor import Editor, read_path
+from .geometry import KINDS, OPS, GeometryDocument, ray_points
+
 
 def read(path):
-    with open(path, encoding='utf8') as f: return json.load(f, parse_constant=lambda x: (_ for _ in ()).throw(ValueError('Non-finite number')))
+    return load_json(sys.stdin.buffer) if path == "-" else read_path(path)
+
+
+def blockout_parser(subcommands):
+    parser = subcommands.add_parser("blockout", help="AGLS parameterized blockout revisions")
+    parser.add_argument("--project", default=os.environ.get("ALCT_PROJECT"))
+    parser.add_argument("--editor", default=os.environ.get("ALCT_EDITOR"))
+    commands = parser.add_subparsers(dest="action", required=True)
+    for action in ("validate", "preview", "apply", "verify"):
+        command = commands.add_parser(action)
+        command.add_argument("file", help="Plan JSON file, or - for stdin")
+        if action in ("preview", "apply"):
+            command.add_argument("--details", action="store_true", help="Include every change ID")
+        if action == "apply":
+            command.add_argument("--expect", required=True, help="preview_token for the exact plan and base")
+    inspect = commands.add_parser("inspect")
+    inspect.add_argument("map", help="Saved /Game/... long map package name")
+    inspect.add_argument("--offset", type=int, default=0)
+    inspect.add_argument("--limit", type=int, default=12)
+    inspect.add_argument("--bounds-cm", nargs=6, type=float, metavar="COORD",
+                         help="Filter by min X Y Z and max X Y Z")
+    commands.add_parser("probe", help="Run the optional compiled C++ probe in a transient world")
+
+
+def run_blockout(args):
+    if args.action == "probe":
+        return Editor(args.project or default_project(), args.editor).run("probe", native_plugin=True)
+    if args.action == "inspect":
+        if not (0 <= args.offset and 1 <= args.limit <= 30):
+            raise BlockoutError("INVALID_PAGE", "Offset must be nonnegative and limit between 1 and 30.")
+        box = args.bounds_cm
+        if box is not None and (
+            not vector(box, 6, -1e9, 1e9) or any(lo > hi for lo, hi in zip(box[:3], box[3:]))
+        ):
+            raise BlockoutError("INVALID_BOUNDS", "Pass finite min X Y Z followed by max X Y Z.")
+        editor = Editor(args.project or default_project(), args.editor)
+        if not editor.level_file(args.map).is_file():
+            raise BlockoutError("MAP_NOT_FOUND", args.map)
+        return editor.run("inspect", map=args.map, offset=args.offset, limit=args.limit, bounds_cm=box)
+    plan = validate_plan(read(args.file))
+    if plan.get("backend") == "geometry" and args.action in {"preview", "apply"}:
+        raise BlockoutError("UNSUPPORTED_CAPABILITY", "Write geometry revisions through geometry execute.")
+    if args.action == "validate":
+        return {"map": map_path(plan), "actor_count": len(plan["objects"])}
+    editor = Editor(args.project or default_project(), args.editor)
+    if args.action == "preview":
+        return editor.preview(plan, args.details)
+    if args.action == "apply":
+        return editor.apply(plan, args.expect, args.details)
+    return editor.verify(plan)
+
+
+def default_project():
+    return Path(__file__).resolve().parents[3] / "AGLS.uproject"
+
+
+def geometry_parser(subcommands):
+    parser = subcommands.add_parser("geometry", help="Versioned geometry editing in Unreal")
+    parser.add_argument("--project", default=os.environ.get("ALCT_PROJECT"))
+    parser.add_argument("--editor", default=os.environ.get("ALCT_EDITOR"))
+    commands = parser.add_subparsers(dest="action", required=True)
+    for action in ("execute", "query", "history", "undo", "redo", "raycast"):
+        command = commands.add_parser(action)
+        command.add_argument("document")
+        if action == "execute":
+            command.add_argument("file", help="Operation batch JSON file or - for stdin")
+            command.add_argument("--preview", action="store_true")
+        elif action in {"undo", "redo"}:
+            command.add_argument("--expect-revision", type=int, required=True)
+            command.add_argument("--request-id", required=True)
+        elif action == "raycast":
+            command.add_argument("points", nargs="*", type=float, metavar="CM")
+            command.add_argument("--file", help="JSON array of up to 32 rays with six coordinates each")
+            command.add_argument("--revision", type=int)
+        else:
+            command.add_argument("--offset", type=int, default=0)
+            command.add_argument("--limit", type=int, default=12)
+            if action == "query":
+                command.add_argument("--revision", type=int)
+                selection = command.add_mutually_exclusive_group()
+                selection.add_argument("--id")
+                selection.add_argument("--definition")
+                selection.add_argument("--terrain", action="store_true")
+                selection.add_argument("--terrain-at", nargs=2, type=float, metavar="CM")
+
+
+def run_geometry(args):
+    editor = Editor(args.project or default_project(), args.editor)
+    document = GeometryDocument(editor, args.document)
+    if args.action == "execute":
+        return document.execute(read(args.file), args.preview)
+    if args.action in {"undo", "redo"}:
+        batch = {"schema_version": "2.0", "ops": [{"op": args.action}],
+                 "expected_revision": args.expect_revision, "request_id": args.request_id}
+        return document.execute(batch, navigate=args.action)
+    if args.action == "raycast":
+        if args.file and args.points:
+            raise BlockoutError("INVALID_GEOMETRY", "Pass a ray file or one set of coordinates.")
+        values = read(args.file) if args.file else [args.points]
+        if not isinstance(values, list) or not 1 <= len(values) <= 32:
+            raise BlockoutError("INVALID_GEOMETRY", "Provide 1 to 32 rays.")
+        rays = [dict(zip(("start_cm", "end_cm"), ray_points(points))) for points in values]
+        head = document.entry(args.revision)
+        document.assert_package(head)
+        report = editor.run("geometry_raycast", map=head["map"], rays=rays)
+        document.assert_package(head)
+        aliases = {obj["uuid"]: name for name, obj in head["content"]["objects"].items()}
+        for hit in report["hits"]:
+            if hit is not None and hit["object_id"] in aliases:
+                hit["alias"] = aliases[hit["object_id"]]
+        hits = {"hits": report["hits"]} if args.file else {"hit": report["hits"][0]}
+        return {"revision": head["revision"], "source": report["source"], **hits}
+    if args.offset < 0 or not 1 <= args.limit <= 30:
+        raise BlockoutError("INVALID_PAGE", "Offset must be nonnegative and limit between 1 and 30.")
+    if args.action == "history":
+        return document.history(args.offset, args.limit)
+    return document.query(args.revision, args.id, args.offset, args.limit, args.terrain, args.definition, args.terrain_at)
+
 
 def main():
-    p=argparse.ArgumentParser(prog='alct'); sub=p.add_subparsers(dest='command',required=True)
-    sub.add_parser('capabilities')
-    for command in ('validate','road-bounds'):
-        s=sub.add_parser(command); s.add_argument('file')
-    s=sub.add_parser('diff'); s.add_argument('old'); s.add_argument('new')
-    args=p.parse_args(); result={'ok':False,'data':{},'warnings':[],'errors':[]}
+    parser = argparse.ArgumentParser(prog="alct")
+    subcommands = parser.add_subparsers(dest="command", required=True)
+    subcommands.add_parser("capabilities")
+    for command in ("validate", "road-bounds"):
+        subcommands.add_parser(command).add_argument("file")
+    diff = subcommands.add_parser("diff")
+    diff.add_argument("old")
+    diff.add_argument("new")
+    photo = subcommands.add_parser("photo-prop", help="Experimental paired-side photo prop for Unreal")
+    photo.add_argument("brief", help="JSON file describing the two references and game-art scale")
+    photo.add_argument("--project", default=os.environ.get("ALCT_PROJECT"))
+    photo.add_argument("--editor", default=os.environ.get("ALCT_EDITOR"))
+    blockout_parser(subcommands)
+    geometry_parser(subcommands)
+    args = parser.parse_args()
+    result = {"ok": False, "data": {}, "warnings": [], "errors": []}
     try:
-        if args.command == 'capabilities': result.update(ok=True,data={'commands':['capabilities','validate','road-bounds','diff'],'ue_bridge':False,'apply':False})
+        if args.command == "capabilities":
+            result.update(ok=True, data={
+                "commands": ["capabilities", "geometry", "blockout", "validate", "road-bounds", "diff", "photo-prop"],
+                "geometry": {"schema": "2.0", "commands": ["execute", "query", "history", "undo", "redo", "raycast"],
+                             "operations": list(OPS), "shapes": list(SHAPES) + sorted(KINDS),
+                             "persistence": "immutable standalone UE revisions and source snapshots",
+                             "undo_mode": "revision snapshots",
+                             "collision": "static complex mesh, UE visibility raycast"},
+                "photo_prop": {"experimental": True, "inputs": "two opposing side photos and game-art scale"},
+                "ue_bridge": True,
+                "apply": True,
+                "blockout": {
+                    "commands": ["validate", "preview", "inspect", "apply", "verify", "probe"],
+                    "backend": "UE 5.8 AGLS Windows commandlet",
+                    "shapes": list(SHAPES),
+                    "object_features": ["three_axis_rotation", "extrusion_holes", "attachments", "material_override",
+                                        "profile_loft", "profile_recesses"],
+                    "terrain": ["native_landscape", "camp_plateaus", "grade_constrained_roads"],
+                    "scope": "new non-partitioned ALCT map per revision",
+                },
+                "level_plan_apply": False,
+            })
+        elif args.command == "blockout":
+            result.update(ok=True, data=run_blockout(args))
+        elif args.command == "geometry":
+            result.update(ok=True, data=run_geometry(args))
+        elif args.command == "photo-prop":
+            from .photo_prop import build
+
+            editor = Editor(args.project or default_project(), args.editor)
+            result.update(ok=True, data=build(Path(args.brief).resolve(), editor))
         else:
-            plans=[read(args.old),read(args.new)] if args.command=='diff' else [read(args.file)]
-            errors=[e for plan in plans for e in validate(plan)]
-            if errors: result['errors']=errors
-            else: result.update(ok=True,data={} if args.command=='validate' else road_bounds(plans[0]) if args.command=='road-bounds' else affected(*plans))
-    except (OSError,ValueError,TypeError) as e: result['errors']=[{'code':'INPUT_ERROR','message':str(e)}]
-    print(json.dumps(result,ensure_ascii=False,allow_nan=False)); return 0 if result['ok'] else 1
-if __name__=='__main__': sys.exit(main())
+            plans = [read(args.old), read(args.new)] if args.command == "diff" else [read(args.file)]
+            errors = [error for plan in plans for error in validate(plan)]
+            if errors:
+                result["errors"] = errors
+            elif args.command == "validate":
+                result["ok"] = True
+            else:
+                data = road_bounds(plans[0]) if args.command == "road-bounds" else affected(*plans)
+                result.update(ok=True, data=data)
+    except BlockoutError as exc:
+        result["errors"] = [exc.details]
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        result["errors"] = [{"code": "INPUT_ERROR", "message": str(exc)}]
+    payload = json.dumps(result, ensure_ascii=False, allow_nan=False) + "\n"
+    sys.stdout.buffer.write(payload.encode("utf-8"))
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+ue/ALCTEditor/Binaries/
+ue/ALCTEditor/Intermediate/
