@@ -1,131 +1,214 @@
-# UE5 AI Level Construction Toolkit 开发规格
+# ALCT — 面向 AI 的 UE5 几何编辑内核
+> Geometry-first development specification · 2026-12-03
+>
+> 状态：新版目标规格，供 Codex 审计现有实现并增量开发。本文不是已实现功能清单。旧版以 LevelPlan/关卡规划为核心的规格由本文取代；旧实现、测试和历史资料应保留，直到完成兼容性评估。
 
-状态：开发前规格，未实现、未验证。项目简称 ALCT。本文供 Codex 从零实现；实际工程约束优先于本文中的默认假设。先完成 Phase 0 的技术验证，再逐阶段实现，不要一次性构建完整框架。
+## 1. 产品定位
 
-## 1. 目标与边界
+ALCT (AI Level Construction Toolkit) 是为 AI 提供的 UE5 白盒几何编辑工具，可理解为具有自由造型能力的 AI 版 UE BSP。调用方负责决定做什么，ALCT 负责将数据化几何指令准确、高效、可重复地转换为 UE 场景中的可用对象。
 
-将模糊关卡需求转成可审查、可持久化、可增量施工的 `LevelPlan`，由 AI 选择 Landscape、已有资产、参数化 Mesh、道路或组合方式；由确定性代码负责空间求解、构建和验证。输出应可在 UE Editor 中继续编辑并保存。首个端到端示例是森林地形、贯穿道路、不同高度的几个营地及连接关系。
+核心目标：
+- 能创建、编辑任意常见白盒结构、物件与地形，而非只能创建立方体或依赖图片轮廓重建。
+- 形态是持久化、可查询、可局部修改的数据。参数、表达式、控制点及显式拓扑均可作为源数据；最终 Mesh、碰撞和高度图是计算结果，而不是 AI 每次都要读写的原始三角面列表。
+- 支持从简单形状到复杂异形的连续编辑：曲面、截面、扫掠、放样、形变、布尔、自由拓扑与地形操作可组合。
+- 调用方可以自由决定构件边界，创建、组织、实例化、复制、组合或分离对象。ALCT 不自行进行语义拆件，也不默认将多个对象合成一体网格。
+- 优先减少端到端延迟、调用次数、上下文和错误重试，而不是单纯追求最短文本。简单操作必须简单，复杂操作才加载详细协议。
+- 与人工放置的 UE Actor、Static Mesh、Blueprint、Landscape 等共存；可感知、引用和进行空间查询，默认不修改外部内容。
+- 不要求设计师手工编辑 AI 创建的顶点；不以复杂人类建模 UI 为目标。
 
-原则：AI first、Native first、轻量、可组合、保护人工内容、增量更新。Mesh 和生成的地形是计划的产物，计划和参数才是可追溯源数据。不要内置模型、依赖特定厂商，或把编辑器鼠标自动化作为核心接口。
+明确不属于核心：关卡规划、LevelPlan 生成、玩法决策、营地选址、道路自动寻路、物体识别、参考图重建、类别模板、自动语义拆件、自动资产匹配、PCG 场景设计策略。上层 Agent/Skill 可以使用 ALCT 完成这些任务。现有相关能力如果仍有价值，保留为独立消费者或可选扩展，不作为几何编辑的必经路径。
 
-## 2. 环境与输入
+## 2. Codex 接手前置工作
 
-- 用户需提供：UE5 安装与精确版本、操作系统及编译工具链、可编译的测试 `.uproject`、目标地图或允许创建的测试地图、可用资产路径和许可、源代码管理方式、构建/运行权限。版本未给定时以项目实际版本为准；不要宣称跨版本兼容。
-- Phase 0 检测 C++ Editor 插件、Geometry Framework/Dynamic Mesh、Landscape 编辑接口、Automation Tests、Python/commandlet 能力及实际模块依赖；PCG、Navigation、Landscape Patch、Spline 特殊层仅在项目启用且版本验证后使用。记录每项可用性和替代方案。不可用时返回 `UNSUPPORTED_CAPABILITY`，不得静默切换为破坏性方法。
-- 输入包括自然语言 brief、地图边界/坐标系、玩家移动和坡度等约束、资产清单、已有世界摘要、保护区域及种子。缺项采用显式默认并记录为假设；关键约束冲突或不可恢复的权限不明确时停止并报告。
-- 本规格中的世界坐标统一使用 UE 左手坐标系，距离单位厘米、角度度；坡度为 `abs(dz)/horizontal_distance`，例如 `0.12` 是 12%。导入米制 brief 时显式转换。示例数值不是设计要求。
+先审计仓库，而非从零重写：
+1. 阅读当前 README、源码、测试、CLI 协议、已有 UE 桥接/插件及实验记录（若存在）。记录实际可运行的功能、存储位置、接口和缺口，不依据旧规格推断已实现。
+2. 确认目标 UE5 精确版本、操作系统、C++ 工具链、测试 .uproject、可创建的测试地图、插件安装路径、构建/运行权限以及备份方式；从项目配置或用户取得缺失信息，不擅自锁版本。
+3. 在独立测试地图验证 Editor 插件、Geometry Core/Framework、Dynamic Mesh、Mesh 布尔及生成器、Landscape 读写与编辑层、事务、碰撞、保存重载和现有 Bridge。候选 API 包括 FDynamicMesh3、UDynamicMeshComponent、Geometry Script、FMeshBoolean、FMarchingCubes、FLandscapeEditDataInterface；以目标版本编译结果为准，不假定所有 API 均可用。
+4. 产出 capability matrix：已有/需修改/待开发/不支持、测试证据、模块依赖、迁移策略。保留可工作的功能和测试；未经验证不要删除旧接口或覆盖现有资产。
+5. 优先打通最小数据化创建→查询→局部编辑→保存重载闭环，随后再扩展几何表达能力。禁止先建设大型 Agent 框架。
 
-## 3. 总体架构
+## 3. 架构
 
 ```text
-Brief + 世界摘要 -> Agent Skill -> LevelPlan -> validate/solve -> ChangeSet
-   -> preview/diff -> apply -> UE Editor World -> verify -> report
-                                     |                  |
-                              Plan Store / revision / provenance
-CLI --------------------------> Editor Bridge --> Editor Subsystem
-可选 MCP adapter --------------> 同一 CLI/服务协议
+Upper-layer AI / external Skill / custom tool
+         | explicit geometry commands, no business semantics
+CLI (primary) / optional thin MCP adapter / existing bridge
+         |
+Versioned Operation API -> validation / transaction / revision
+         |
+Geometry Object Store <-> Shape Definitions + Instance References
+         |
+Geometry Evaluator
+    + Direct Mesh / Parametric / Profile / Sweep / Loft
+    + Implicit Field / SDF -> surface extraction
+    + Explicit Mesh / Local Topology Editing
+    + Heightfield / Landscape Adapter
+         |
+UE Editor Subsystem -> Dynamic Mesh / Static Mesh / Actor / Landscape
+         |
+World Query / Geometry Diagnostics / Collision / Persistence
 ```
 
-- `Agent Skill`：发现能力，读取摘要，提出假设和规划，按策略选工具，批量提交，检查结果；不逐顶点建模。
-- `Core`：版本化数据、校验、依赖图、差异、确定性 solver；与具体 AI 无关。
-- `Editor Plugin`：C++ Editor 模块管理世界查询、事务、地形、几何、资产、保存与验证。数据组件与 `UDynamicMeshComponent` 分离；候选底层 `FDynamicMesh3`，以版本探针确认。
-- `Editor Bridge`：本地 CLI 到已打开编辑器的受控连接，或用于自动化的 commandlet；优先选择 Phase 0 可在目标版本可靠实现的方式。只监听本机，明确鉴权或本机访问限制；不执行任意代码。未连接时清晰报错，不启动隐式修改。
-- `Plan Store`：计划、修订、对象映射、生成指纹与作业报告随项目保存并纳入版本控制。可生成资源与临时缓存分开。UE 对象修改及提交在主线程；仅对独立数据进行后台计算。
+实现优先复用 UE 原生能力及现有 ALCT 模块。Editor 执行层只接收白名单操作，不内置 LLM，不允许任意 Python/C++/shell 执行作为建模协议。CLI 优先；若已有可靠 MCP/HTTP/本地 Bridge，可复用而不必重复建设。MCP 仅包装同一协议，不能另写一套执行逻辑。涉及 UObject、资产、编辑器事务的提交须遵守 UE 线程约束；独立几何数据可在后台计算，主线程提交前校验 revision。
 
-## 4. 最小接口与执行契约
+## 4. 数据模型：几何定义是源数据
 
-实现一个 CLI `alct` 和简短 Skill，MCP 不作为 MVP 前置。CLI 输入 JSON 文件或 stdin，stdout 输出单个 JSON envelope，日志走 stderr。主要命令：
+采用版本化 JSON/USTRUCT 或与现有代码兼容的等价结构。正式 schema 必须可机器校验；以下结构及操作名为目标示例，不表示当前 CLI 已支持。持久 ID 与短 alias 分离，UE 坐标系、厘米、角度度数；明确局部/世界空间、pivot、轴、单位和默认值，不能依赖未记录的上下文。
 
-| 命令 | 职责 |
+| 类型 | 最小责任 |
 |---|---|
-| `capabilities` | 返回版本、支持操作及限制 |
-| `inspect` | 区域/过滤器查询，默认摘要，支持分页与细节按需读取 |
-| `plan validate` | 校验 schema、引用、约束、权限，不修改世界 |
-| `plan solve` | 生成可复现的 `ChangeSet`、冲突及成本估计，不修改世界 |
-| `preview` | 输出对象、地形影响范围、资源变化和风险摘要，不写世界 |
-| `apply` | 以明确的 plan revision 和 world fingerprint 提交批次 |
-| `verify` | 查询几何、道路坡度、碰撞、连通性和保护规则结果 |
-| `job status` | 长作业进度与最终报告 |
+| ShapeDefinition | 稳定 ID、schema_version、generator_version、根节点、节点 ID、参数、输入依赖、局部变换、精度/预算、source hash |
+| ShapeNode | 生成/编辑操作及可寻址参数，支持输入节点引用；检查循环、非法输入、非有限值 |
+| GeometryObject | 对象 UUID、definition ref、transform、pivot、材质/碰撞设置、ownership、UE 对象映射、revision |
+| Assembly | 可选分组与父子引用，不隐式布尔、不强制合并 Mesh |
+| TerrainDefinition | Landscape 引用、ALCT 自有编辑层、受影响范围、可重放操作及源版本 |
+| WorldObject | 外部或 ALCT 对象的类型、bounds、transform、资产引用、加载状态、可写权限 |
+| OperationBatch / Result | 操作顺序、request ID、expected revision、变更对象、错误及统计 |
 
-示例：`alct plan solve --file plan.json --output changes.json`；`alct apply --file changes.json --expected-revision 3 --request-id run-001`。统一响应：`{"ok":true,"request_id":"run-001","revision":4,"data":{},"warnings":[],"errors":[]}`；失败时 `ok=false`、非零退出码，错误包含 `code`, `message`, `object_id`, `remediation`。大结果返回摘要和分页 cursor，不返回顶点数组。`request_id` 去重，同一 ID 不同内容报错；旧 revision 或世界指纹变化报 `STALE_STATE`。重复执行相同请求不得重复生成。
-
-`apply` 先完整预检，使用 Editor transaction 和分阶段临时结果；提交前再次检查保护与 revision。失败应回滚可回滚操作并报告任何无法回滚的文件/资源，不能声称跨文件原子性；保存前生成可恢复检查点。取消时停止后续步骤，报告已完成步骤。大型任务分区提交并在报告中列出边界。预览不构成修改授权或安全验证的替代。
-
-可选 MCP 仅包装上述相同命令和 JSON，优先使用少量 `inspect`, `plan`, `execute`, `verify` 工具；不复制业务逻辑或提供任意 shell。Skill 指导先读 capabilities 和摘要，形成可验证假设，局部查询，批处理，先预览，再应用与复核；失败后按错误修订，不盲目重复。
-
-## 5. 数据模型与示例
-
-规范采用版本化 JSON，正式实现须提供 JSON Schema、示例及迁移器。所有持久对象使用稳定 UUID；`alias` 仅供短引用且在计划内唯一。引用逻辑对象/anchor，不引用不稳定的顶点或面 ID。以下为最小示例，坐标均为 cm；示例默认值仅供验收：
+例：一个弯曲的管道白盒；仅用于说明数据表达：
 
 ```json
 {
-  "schema_version": "1.0", "plan_id": "forest-demo", "revision": 1,
-  "world": {"map": "/Game/Maps/ALCT_Test", "bounds_cm": [0,0,60000,60000], "seed": 42},
-  "assumptions": ["三处营地，最大道路坡度 12%"],
-  "regions": [
-    {"id":"camp-a", "role":"entrance", "center_cm":[5000,5000,1000], "radius_cm":2000},
-    {"id":"camp-b", "role":"crossroads", "center_cm":[30000,30000,3500], "radius_cm":2500},
-    {"id":"camp-c", "role":"overlook", "center_cm":[52000,52000,7000], "radius_cm":2000}
-  ],
-  "terrain_ops": [{"id":"base", "kind":"height_trend", "from_cm":1000, "to_cm":7000}],
-  "roads": [{"id":"road-ab", "from":"camp-a", "to":"camp-b", "width_cm":600, "max_grade":0.12, "avoid_protected":true},
-            {"id":"road-bc", "from":"camp-b", "to":"camp-c", "width_cm":600, "max_grade":0.12, "avoid_protected":true}],
-  "protection": {"default_external":"protected", "clearance_cm":200},
-  "assets": [], "constraints": [{"kind":"elevation_order", "ids":["camp-a","camp-b","camp-c"]}]
+  "schema_version": "2.0",
+  "id": "pipe_def",
+  "root": "sweep",
+  "nodes": [
+    {"id":"profile","op":"circle_profile","radius_cm":40},
+    {"id":"sweep","op":"sweep","profile":"profile",
+     "path_cm":[[0,0,0],[200,0,0],[300,100,100],[300,100,250]],
+     "frame":"parallel_transport","caps":true}
+  ]
 }
 ```
 
-必需 schema：`LevelPlan`（意图、假设、区域、连接、操作、约束）；`ShapeGraph`（节点 ID、类型、参数、输入依赖、局部 transform、anchors）；`ChangeSet`（base revision、world fingerprint、排序操作、影响范围、来源、预期结果）；`WorldObject`（稳定标识、类型、bounds、来源、保护状态、加载状态）；`JobReport`（状态、变更、警告、指标、失败与恢复信息）。允许拒绝未知主版本；新增字段向后兼容，迁移需保留旧文件和测试。检测循环引用、重复 ID、无效范围、非有限数及缺失对象。
+调用方修改 profile.radius_cm 或 sweep.path_cm 中一项，Evaluator 重新计算必要几何；无需输出全部顶点。生成参数必须定义真实语义（例如半径与直径、长度是否含端盖）。源数据可单独保存或由可编辑数据资产/组件承载，且在保存、复制和重启后保持对应关系。缓存可重建；生成器版本变化必须可检测。
 
-## 6. 几何与对象组织
+数学表达式并不是要求每个顶点存一条公式。优先支持形状生成函数和参数化控制；必要时通过有界表达式 AST 定义坐标/距离/高度函数，例如 z=f(x,y)。只允许有限的数学函数、变量及运算，验证数值域与采样预算，禁止执行任意用户代码。显式顶点和面是合法兜底，不能将任何网格强制反推为参数化函数。
 
-默认先复用项目资产；基础形体优先 direct geometry：box、ramp、stairs、polygon extrusion，后续增加 sweep、boolean、控制点形变。每个参数定义范围、坐标约定、anchor 和碰撞策略；不合法或自相交轮廓应返回诊断。生成 Mesh 是缓存，计划保留源参数；人工直接编辑生成 Mesh 后标记为冲突，不反推参数。烘焙为 Static Mesh 是显式操作，并说明后续参数编辑的限制。
+## 5. Geometry Kernel
 
-SDF 为后续阶段：限定体积、分辨率、内存和三角形预算；支持 primitive、union/subtract、smooth union 与表面提取，提供碰撞和失败处理。适用于岩石、洞穴等有机形状；精确墙体和锐边优先 direct。Landscape 是高度场，无法表达悬空/同 XY 多层；洞口需经版本验证的 visibility 支持，内部用 Mesh，不能默默挖穿地形。
+所有操作有统一的输入验证、坐标约定、精度和错误报告。后端选择依据明确几何操作与能力，不根据物件类别或玩法语义猜测。优先精确直接生成，再按调用意图使用隐式场；切换后端须显式记录可能的精度损失。
 
-以可独立编辑、复用、流送和有意义的语义单元拆 Actor；不要每个三角形或每棵树一个 Actor。重复构件使用共享资产和适当实例化；局部独特部分保留独立源参数。每个生成对象记录 `plan_id`, `object_id`, `revision`, `generator_version`, `source_hash` 和 ownership；重生成只影响依赖图中 dirty 的对象。transform 修改不应触发拓扑重建；碰撞和导航按批次延迟更新。引用改变、资源手工改动或所有权不明时报告冲突。
+### 5.1 Direct / Parametric
+- 基础形体：box、sphere、ellipsoid、cylinder、cone、capsule、torus、wedge/ramp、rounded_box。球与圆环不需要体素化。
+- 自定义二维 profile（支持凹多边形，孔洞按能力声明）、extrude、revolve、sweep、loft；支持闭合/开放、截面方向、法向、端盖和分段精度。明确自交、截面对应、路径退化、扭转等限制。
+- transform、mirror、repeat/array、taper、bend、twist、bulge、stretch；按轴/范围/遮罩或控制点进行局部形变。形变质量和边界约定必须有测试。
+- Mesh Boolean union/subtract/intersect；倒角、shell、面挤出、局部切割按阶段实现。对锐边、精确尺寸、孔洞优先 direct geometry；不将所有形状重采样为体素。
 
-### AI 主导的烘焙与碰撞工作流
+### 5.2 Implicit Field / SDF
+- 支持解析 primitive SDF、transform、union/subtract/intersect、smooth union；后续扩展 smooth subtract、局部噪声、warp、shell 等。有符号场以负值为内部、零等值面为表面；非均匀变换、平滑运算后不保证为精确欧氏距离，明确限制。
+- 保存紧凑的场函数图，不让 AI 逐体素读写。按独立对象局部 AABB、误差/采样间距、最大样本数、最大内存和三角形预算提取 Mesh（候选 Marching Cubes）。对薄壁、狭孔、边界、拓扑变化和分辨率不足报告问题；不能静默丢失结构。
+- 默认低成本预览、按需精度提高；后续视基准结果添加分块缓存和局部重建，非首版前置。
+- 不用 SDF 替代所有锐边形体或 Landscape；不为整张地图建立密集三维体素网格。
 
-设计师主要用自然语言提出修改，AI 默认维护 ShapeGraph，生成预览并在施工批次中烘焙 Static Mesh；保留源参数、生成版本、资产路径、指纹与引用关系，后续通过修改源参数重新生成网格及碰撞。更新前检查手工编辑与资产所有权；冲突时停止覆盖并报告。共享资产更新影响所有引用，单实例改动需先创建独立资产并仅重定向目标引用。保留人工通过 UE 编辑器编辑源参数或 Static Mesh 的可选入口，不要求设计师手工建模；直接修改烘焙网格不可自动反推参数，标记冲突并保留人工内容。
+### 5.3 自由拓扑与局部编辑
+- 支持显式 polyhedron/mesh（顶点、边/面拓扑、法向等必要数据），以及按需区域化查询。正常参数编辑不需要读取 Mesh 全量。
+- 支持选择逻辑面、边、顶点组、控制点或几何区域；逐步实现移动、挤出、倒角、局部切割、删除/补面等。选择器可用稳定节点/逻辑面 ID、局部空间范围、法向条件或带 revision 的拓扑 ID。
+- 重建或布尔可能使底层 topology ID 失效；必须拒绝 stale selection 或显式返回映射/失效提示，不能猜测旧面编号。
+- 若参数化图无法表达自由编辑，允许显式 fork/convert 为 mesh definition 或保存拓扑操作日志；告知后续参数关联与编辑限制，保留原始定义直到用户/调用方主动丢弃。
+- 验证自交、退化三角形、非流形边、开放边界及法向。允许明确请求开放表面，不把所有开放网格当错误；实体布尔/碰撞则要求满足相应前置条件。
 
-烘焙时依据生成形状建立碰撞：简单物件使用简单形状，不规则物件可使用多个凸包，洞穴等静态复杂结构可按需使用网格碰撞。自动选择须可覆盖，记录模式和预算；complex-as-simple 的物件不能自身进行物理模拟，具体版本和用途须验证。洞口和通道必须检查玩家胶囊净空，碰撞生成失败或未验证时报告而非标记通过。预览低精度、最终分辨率与碰撞预算分开，按需更新局部；测量重烘焙时间、三角形数、碰撞成本及运行帧率。验收覆盖烘焙后保存重载、AI 修改后重烘焙、共享与单实例修改、人工编辑冲突、洞口可通行及碰撞失败恢复。
+### 5.4 生成结果
+默认优先可迭代的 Dynamic Mesh 路径（或现有已验证的可编辑 Static Mesh 路径），源数据与渲染后端解耦。显式 bake 可产生可复用 Static Mesh，保留来源、哈希、引用和重建能力。若沿用既有自动烘焙链路，证明增量修改不依赖图片或重新建整个物件。
+区分 transform-only、vertex-only、topology、field、collision、navigation dirty；批次延迟碰撞更新。碰撞模式可显式指定；复杂静态通道不能被粗凸包误封。物理模拟、complex-as-simple 与导航限制按 UE 版本验证；失败如实返回。
 
-## 7. Landscape 与道路
+## 6. 对象管理：支持拆件而不决定拆件
 
-Landscape 采用编辑层并先做版本兼容验证：人工层保持其源数据，ALCT 拥有独立命名层和记录，层次、混合及 spline 特殊层行为由测试地图验证。支持区域化 `raise`, `carve`, `flatten`, `noise`, `grade`；每项记录影响 bounds、falloff、seed 和依赖。重建仅更新 ALCT 自有区域/层，不清除其他层；检查最终合成地形对人工资产的影响。目标图未启用必要层或无法安全修改时停止并报告，不自动转换已有 Landscape。
+- create、delete、move、rotate、scale、copy、instance、group/ungroup、attach/detach、merge/bake、split（按明确选择器或连通分量）由调用方明确指定。
+- 一份 ShapeDefinition 可供多个独立 GeometryObject 引用。相同 definition/生成设置通过 hash 共享缓存；位置不参与几何 hash。缓存复用与渲染实例化是不同概念，不要求每个实例都独立复制 Mesh。
+- 共享原型修改须明确 scope=definition；默认单实例修改采用 copy-on-write 或等价隔离机制，保持对象 ID。组合多个对象不隐式吞并原对象；破坏性布尔必须显式授权，默认保留可编辑定义。
+- 每个对象有独立身份、变换和引用关系；支持按 group、bounds、ID 查询和局部操作。重复对象可烘焙为共享 Static Mesh 或实例组件，但必须保留逻辑实例 ID 及可定位能力。
+- 不内置物件类别模板；不要求 AssemblyPlan 或 LevelPlan 才能创建单个几何体。参考图理解、拆件策略、资产选型属于调用方。
 
-Road solver 输入端点/anchor、宽度、最大纵坡、地形样本、避让和区域边界。先做高差/最大坡度的理论路径长度下界检查，再通过有界网格或等效搜索考虑坡度、挖填、转弯及障碍成本；平滑后重新密集采样验证坡度、曲率、边界及保护区。不可行时报告约束、最接近结果及可调整选项，不能输出超约束路线作为成功。道路 spline、路面与地形 grade 分开；交叉路口和营地平台需检测冲突。桥梁/隧道只作为后续候选并明确报告，不自动替代不满足的要求。
+## 7. Terrain / Heightfield
 
-## 8. 世界感知与保护
+地形编辑与几何对象共享统一操作协议，但后端独立：Landscape 为 z=f(x,y) 的高度场，不是任意 3D 体积。悬挑和同 XY 多层结构用独立 Mesh/SDF；洞口按目标版本支持的 visibility 操作处理，无法安全处理时明确拒绝。
+- create/import 高度场、raise/lower、flatten、smooth、noise、stamp、mask、沿显式 spline/路径 grade。参数包含区域、坐标、目标高度/强度、falloff、seed、采样精度与 blend 规则；支持 sample(height/normal/slope)。
+- 可读取现有地形并对 ALCT 自有编辑层做局部可重放修改；人工层保持源数据，验证图层顺序、特殊 spline 层、最终合成结果及人工资产地基影响。不自动转换未启用编辑层的地形。
+- 允许调用者提供确定的道路样条、平整区域和高差；不要求内置道路选址、坡度路径搜索、森林生成器、营地规则或其它关卡逻辑。
+- 只更新明确影响区域，控制采样和编辑器刷新的开销；保存重载后仍能查询并修改源参数。大型 heightmap 可存为资产/文件引用，不默认传输给 AI。
 
-`inspect` 查询地图范围、Landscape、Actor bounds、类型、标签、资产引用、层与加载状态；支持区域、类别、保护状态、分页。World Partition 未加载区域必须通过可靠的 actor descriptor 获取足够信息；不能确定时标记 `unknown`，阻止可能影响该区域的写入，不能当作空地。
+## 8. World Query 与外部内容保护
 
-默认所有非 ALCT 生成的 Actor、外部资产、未知所有权对象及人工地形源层均受保护。包括其 bounds 加安全间距、地基、道路通行及地形合成变化；检测不了实际影响时保守拒绝。ALCT 不移动、删除、覆盖或重命名外部对象。明确授权的例外必须指定对象、操作、范围和 revision，写入审计报告；不要以一个全局布尔值解除保护。空间查询可返回遮挡、重叠、净空和地面采样；可达性依赖项目导航与玩家能力配置，缺少数据则返回 `unknown`，不可视为通过。
+- 默认返回短摘要：稳定 ID、类型、transform、AABB/必要时 OBB、资产路径、group、ownership、revision、loading status。支持区域过滤、分页、按需 detail、delta、对象形状查询。
+- 按需查询 surface/normal、raycast、overlap、clearance、地形 sample、选区或正交截图。不要仅凭 AABB 判断镂空物体是否填满；准确度由碰撞体或几何查询决定，并报告数据来源/限制。
+- 人工创建的 Actor、外部资产、未知归属内容、人工地形层默认只读；允许引用或显式放置其新实例。禁止擅自改动、覆盖、删除、移动外部对象。例外需明确对象、操作、范围、revision 与授权。
+- 监听新增/删除/移动/属性修改、Undo/Redo、地图切换等变化，更新 world revision；支持 delta，避免反复全量扫描。
+- World Partition 未加载区域标为 unknown；必要时先获得可靠 descriptor 或经授权加载。未知不是空白，不执行无法确认安全的写入。
+- 人工编辑生成 Mesh 导致指纹变化时报告冲突，不反推原始函数、不自动覆盖。地形编辑同样检查对人工内容的间接影响。
 
-## 9. 持久化与增量
+## 9. AI 操作接口
 
-每次成功提交生成新 revision 和变更报告，保存输入计划、依赖关系、对象映射、种子、生成器版本、世界指纹和验证结果。`solve` 比较新旧计划，计算受影响区域和传递依赖；例如营地抬高仅重求其平台及连接道路，并检查邻域。冲突时显示人工修改与计划变更，停止覆盖。编辑器重启后可恢复对象映射；删除、复制、重命名、外部修改及 Undo/Redo 均须被检测。结果可重复性的保证限于同一引擎/插件版本、输入、seed 和确定性设置，并以容差验证。
+优先沿用既有 CLI/Bridge，在同一版本化协议上提供少量入口。建议核心入口为 capabilities、query、execute、history（create/edit/combine 可作为 execute 子操作或 CLI 快捷命令）。不必为了满足命名而重写可工作的接口；不把每种 primitive 暴露成独立 MCP tool。
 
-## 10. 阶段与验收
+- capabilities：简短枚举可用操作及版本/限制；详细 schema 按 operation 或模块请求。
+- query：按对象/区域/字段/精度查询，默认摘要，支持 pagination/delta。
+- execute：结构化白名单批次，支持 create/edit/combine/terrain、preview/dry-run、commit、expected revision；支持局部 ID 引用、数组和批量变换。
+- history：事务状态、undo/redo、变更记录；长任务可返回 job ID 和状态。
+- JSON 是优先机器协议；紧凑 DSL 可后续实现为同一 AST 的语法糖，不新造第二套几何内核。禁止无约束自然语言直接触发底层写入。
 
-0. **探针**：在目标 UE 工程编译最小 Editor 插件，验证 bridge、世界访问、Landscape 层读写、几何、事务与保存/重载；产出兼容矩阵和限制。任何核心能力失败时调整实现方案并保留保护规则。
-1. **闭环**：CLI、Skill、schema、计划存储、inspect、preview、批量 apply、基础几何及持久化；房间、楼梯、平台和门洞白盒可修改、撤销、重载；外部 Actor 不变。
-2. **地形和道路**：自有 Landscape 层、平台与道路求解、碰撞保护、区域增量；森林示例具备三个不同高度营地和两条连接道路，验证最大坡度与不触碰受保护对象。
-3. **复用与规模**：资产目录、实例化、dirty graph、分区查询、JobReport 和基准测试；局部改动不重建无关对象。可选对接已有 PCG graph，不实现完整 PCG。
-4. **扩展**：SDF、sweep、复杂布尔、更多 solver、烘焙和可选 MCP，逐项通过兼容性与预算测试后启用。
+以下为建议契约，不是现有命令：
+```json
+{
+  "schema_version":"2.0",
+  "request_id":"demo-001",
+  "expected_revision":7,
+  "ops":[
+    {"op":"shape.define","id":"ring","shape":{"type":"torus","major_radius_cm":200,"minor_radius_cm":40}},
+    {"op":"object.create","id":"ring_a","definition":"ring","at_cm":[0,0,100]},
+    {"op":"object.instance","id":"ring_b","source":"ring_a","at_cm":[600,0,100]},
+    {"op":"shape.patch","target":"ring_b","scope":"instance","set":{"minor_radius_cm":55}}
+  ]
+}
+```
+输出默认仅包含 ok、request_id、revision、changed IDs/counts、warnings、errors、timings_ms。示例中的字段命名须通过实际 schema 固化。错误包括 code、op_index、object_id、原因及修复建议。未实现返回 UNSUPPORTED_CAPABILITY；过期状态返回 STALE_STATE；相同 request_id 不同内容拒绝，重复请求不重复创建对象。stdout 单一 JSON，日志 stderr。
+完整预检、生成临时数据、提交前复核保护及 revision；失败回滚可回滚操作。跨 UObject/资产文件不可假定完全原子，需检查点和部分失败报告。预览不写入世界或持久资产。CLI/MCP 默认本地限制并防止任意代码执行。Skill 只提供最短操作手册、查询与验证方法，不嵌入关卡设计方法。
 
-每阶段交付源码、安装/运行说明、schema、样例、自动化测试和已知限制；未完成的功能显式标记，禁止用空实现冒充成功。
+## 10. 性能与敏捷性
 
-## 11. 测试与可量化目标
+测量真实端到端耗时，不只测数学函数。分别统计请求解析、几何生成、UE 提交、碰撞、烘焙、保存/重载、查询、调用次数、失败重试、上下文及峰值内存；截图与视觉模型不是正常编辑必需路径。
+- 默认以短 ID、参数 patch、数组实例、批量事务、按需 schema、分页和 revision/delta 控制数据规模。
+- 不为单个参数改动重建其他对象，不因移动对象重算顶点，不按每条命令强制烘焙或重载地图；避免每次返回整个 world 或 topology。
+- 参数/节点 hash 和 dirty propagation；明确精度、采样、节点深度、资源预算及取消机制。复杂运算允许长任务，但不能阻塞无关短命令。
+- 初始可检验目标（待目标硬件/版本基准确认，不是已达成指标）：局部摘要 ≤ 2,000 tokens；创建/查询/修改一件普通几何通常 1–3 次调用；简单 transform/参数修改 p95 ≤ 1 秒（排除首次启动和显式保存）；100 个简单对象的批量创建 p95 ≤ 30 秒；复杂 SDF 以采样预算和阶段耗时报告。记录实际 tokenizer、模型、冷/热缓存、UE 版本、三角形数及碰撞设置。不满足时记录瓶颈和修订目标，不牺牲数据正确性或外部资产保护。
 
-- 单元：schema/迁移、坐标单位、循环与无效输入、seed、依赖传播、坡度、搜索不可行、几何退化、批次幂等与冲突。
-- 编辑器集成：生成/修改/撤销/保存重载、人工 Actor 与人工层保护、合成地形对地基影响、失联/取消/部分失败恢复、旧 revision、未加载分区、重复资源和手工编辑冲突。
-- 端到端：以森林 brief 创建计划，记录假设；完成预览、应用和验证；抬高 camp-c 后验证依赖道路重求、坡度及其余区域不变；人为加入保护物后验证避让或明确失败。检查导航时注明玩家参数及数据来源。
-- 基准为待实测的初始目标，不是承诺：固定硬件、UE 版本、地图大小、采样分辨率和冷热缓存；记录 p50/p95、峰值内存、帧阻塞、对象数、重建范围、调用次数及实际 tokenizer 统计。目标：默认摘要 ≤ 2,000 tokens；局部增量一次批处理通常 ≤ 5 次工具调用；典型单次摘要查询 p95 < 2 秒，100 个简单对象批量构建 p95 < 30 秒，600m 方形测试地图局部道路求解 p95 < 30 秒。明确模型/tokenizer、测量方法与输入输出分别统计；无法达到时记录瓶颈和修订目标，不牺牲保护或正确性。
+## 11. 分阶段开发与验收
 
-## 12. 假设、风险与范围外
+| 阶段 | 交付与通过条件 |
+|---|---|
+| 0 现状审计 | 现有接口与能力清单、目标版本探针、回归基线、迁移计划；无需重写可工作的模块 |
+| 1 几何闭环 | 创建 box/sphere/torus 与自定义 profile；可查询源定义、patch 参数、独立对象、变换、碰撞、事务、保存重载；不依赖截图 |
+| 2 形状自由度 | sweep/loft、布尔、基础形变、SDF primitive/组合及表面提取；通过薄壁/孔洞/精度与错误测试；显式 mesh 和基本局部顶点/面编辑 |
+| 3 对象和世界 | 复用/实例隔离、分组、显式分离、外部 Actor 感知与保护、增量查询、共享修改与局部重建 |
+| 4 地形 | 独立 Landscape 层、局部 heightfield 生成及编辑、采样、显式路径 grade、与独立异形 Mesh 组合、保存重载和外部保护 |
+| 5 工程化 | 补齐局部拓扑操作、缓存、预算、错误恢复与端到端性能基准；视实际需求增加 DSL/MCP/烘焙优化 |
 
-默认在编辑器离线制作而非运行时生成；已有测试工程、备份和版本控制。资产可用性、UE 内部 API 稳定性、Landscape 层合成、World Partition 查询、布尔质量及大地图内存均需 Phase 0 实证。视觉质量、关卡节奏和玩家体验不能由几何验证证明，需人工试玩；截图反馈可选且按需。
+各阶段尽量复用已有代码，按依赖调整顺序；每阶段交付源码、schema、最小示例、测试、运行说明、能力列表和已知限制。未完成的功能禁止用空实现冒充成功。
 
-首版不实现通用 UE 自动化、完整美术资产制作、任意 Mesh 逆向参数化、复杂洞穴/桥梁自动设计、完整 PCG、多人协作合并、运行时流送系统或全自动发布。MCP、SDF 和自定义编辑器 UI 均非 MVP 前提。任何超出当前能力的需求应返回明确限制及下一步，而不是静默生成近似结果。
+### 通用测试矩阵（不依赖特定物体类别）
+
+| 用例 | 验证 |
+|---|---|
+| Sphere + torus | 真三维曲面、不同视角尺寸一致、圆环孔洞保留 |
+| 凹轮廓平台 + 开孔墙 | profile/boolean、锐边、碰撞、局部改尺寸 |
+| 弯曲空心管道 | sweep/shell、改变路径与半径、洞口/内部净空 |
+| 不规则岩石/洞穴白盒 | SDF 融合、相减、形变、预算、碰撞 |
+| 异形屋顶 | loft、多截面及控制点编辑 |
+| 局部网格编辑 | 按逻辑面/选区挤出、变更拓扑后旧选择失效检测 |
+| 模块化工业设备外壳 | 多个独立外部视觉构件、显式分组、复用、局部修改；不考察领域知识 |
+| 20 个重复立柱 | 共享原型、一根独立修改、全部修改、无关对象不重建 |
+| 山地平台 | Landscape raise/flatten/noise、指定路径 grade、局部重放 |
+| 地形与悬空岩体 | Landscape 与 SDF 共存、外部对象保留 |
+
+每个适用用例都需测试 create→query→patch→undo/redo→save→reload→patch；以尺寸、截面、包围盒、孔洞、连通性、碰撞、对象 ID、源数据指纹、局部变更范围和性能等数据判定。正交截图可辅助人工复核，但单视图轮廓相似度不是通过标准。参考照片重建的成功不证明几何编辑能力完备，失败也不能单独定位几何内核故障。
+
+### 回归、负向测试与完成定义
+- 非有限数、重复 ID、环依赖、非法范围、自交、超预算、缺失引用、失效拓扑选择、旧 revision、部分失败、重复请求、取消、手工资产冲突、未加载区域。
+- 证明确实修改了形状源数据；无全图重建、无隐式合并或外部覆盖；保存重载后无需原始截图或历史聊天即可继续编辑。
+- 提供实际自动化测试报告和 UE 验证证据；没有 UE 环境时明确区分纯数据层测试与尚未执行的编辑器测试。
+
+## 12. 兼容与范围控制
+
+保留项目名 ALCT，不要求另起仓库。旧 LevelPlan、森林示例、道路下界/solver、图片生成链路或其它现有扩展仅在确实存在时按兼容性评估处理；不得将其当作核心必经依赖。旧 plan schema 与新的几何 schema 明确区分，提供迁移或独立适配，禁止静默重解释旧数据。README 和 capability 输出反映实际实现，不将本文目标描述为已完成。
+
+暂不建设自动设计框架、类别先验库、通用图像转网格系统、复杂人工建模 UI、全局体素世界、实时运行时生成、完整 PCG、多人协作和跨版本兼容层。优先做好一件事：让 AI 像操作 BSP 一样通过简洁数据指令快速创建和编辑形状，同时具备远超传统 BSP 的造型自由度。
