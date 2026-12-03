@@ -1,0 +1,23 @@
+# AI 调用指南
+
+在 ALCT 完整包根目录执行 `python -m alct`。按[安装指南](geometry-workflow.md)设置 `ALCT_PROJECT` 为目标 `.uproject`，设置 `ALCT_EDITOR` 为对应版本的 `UnrealEditor-Cmd.exe`。也可以在 `geometry` 后传入 `--project` 和 `--editor`。Python CLI 无第三方 Python 依赖。
+
+## 命令入口
+
+| 任务 | 调用 |
+| --- | --- |
+| 发现当前版本的操作与形状 | `python -m alct capabilities` |
+| 读取文档修订 | `python -m alct geometry history geometry_demo` |
+| 查询对象及其形状 | `python -m alct geometry query geometry_demo --id <对象名>` |
+| 校验批次并预览变更 | `python -m alct geometry execute geometry_demo examples/geometry_batch.json --preview` |
+| 应用批次并验证保存结果 | `python -m alct geometry execute geometry_demo examples/geometry_batch.json` |
+| 使用实际 UE 碰撞查询空间 | `python -m alct geometry raycast geometry_demo 100 0 400 100 0 0` |
+
+上表用 `python` 表示 Python 3.11 或与引擎一起安装的 Python 可执行文件。用可执行文件路径和参数列表调用 CLI。编排器可通过本地命令工具使用这一入口。
+
+## 数据约定
+
+- 输入使用[几何批次 Schema](../schema/geometry-2.0.json)。每次写入提供唯一 `request_id`、当前 `expected_revision` 和有序 `ops`。把批次参数替换为 `-` 时可通过标准输入传递完整 JSON。
+- 命令的标准输出为一个 UTF-8 JSON 对象，字段为 `ok`、`data`、`warnings` 和 `errors`。业务失败会返回非零退出码及 `errors[].code`。形状和执行参数通过 JSON 或命令参数传入。
+- 对新的写入先运行 `--preview`。真实提交会启动 UE 保存再用独立进程重载核对。所有几何文档的产物集中在项目中的 `/Game/Levels/Testing/ALCT/ALCT_Objects`，修订源数据保存在 `Saved/ALCT/geometry`。
+- 写入超时或会话中断后，使用相同的批次与 `request_id` 重试。出现 `STALE_STATE` 时先查询当前修订，出现 `EXTERNAL_EDIT` 时先核对项目中手工保存的关卡。

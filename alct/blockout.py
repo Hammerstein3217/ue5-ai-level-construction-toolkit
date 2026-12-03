@@ -8,6 +8,7 @@ import uuid
 
 
 MAP_ROOT = "/Game/Levels/Testing/ALCT"
+GEOMETRY_MAP = MAP_ROOT + "/ALCT_Objects"
 SLUG = re.compile(r"[a-z][a-z0-9_]{0,47}")
 ASSET_PATH = re.compile(r"/[A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)+")
 SHAPES = {
@@ -250,7 +251,8 @@ def validate_plan(plan):
         if not isinstance(kind, str) or kind not in SHAPES:
             raise BlockoutError("UNSUPPORTED_CAPABILITY", f"Unsupported shape: {kind!r}.", ident)
         profile_fields = {"holes_cm", "recesses"} if kind in {"extrusion", "profile_loft"} else set()
-        if not fields(shape, SHAPES[kind] | {"kind"}, profile_fields):
+        mesh_fields = {"normal_angle_deg"} if kind == "mesh" else set()
+        if not fields(shape, SHAPES[kind] | {"kind"}, profile_fields | mesh_fields):
             fail(f"Invalid fields for {kind}.", ident)
         if kind == "anchor" and "material_path" in obj:
             fail("An anchor has no material slot.", ident)
@@ -283,6 +285,8 @@ def validate_plan(plan):
         if kind == "mesh":
             from .mesh_data import valid_shell
 
+            if "normal_angle_deg" in shape and not bounded(shape["normal_angle_deg"], 1, 175):
+                fail("normal_angle_deg must be between 1 and 175.", ident)
             if not valid_shell(shape["vertices_cm"], shape["triangles"]):
                 fail("mesh requires finite, nondegenerate triangles with paired, consistently oriented edges.", ident)
     parents = {obj["id"]: obj.get("parent_id") for obj in plan["objects"]}

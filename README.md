@@ -6,13 +6,14 @@ ALCT 的目标是成为 AI 可直接调用的 UE5 白盒几何编辑工具（可
 
 ## 当前可用入口
 
-在 AGLS 工程中用 `python -m alct geometry` 操作独立的几何文档。输入是带版本的 JSON 批次，覆盖参数形体、凹轮廓与孔洞、放样、空心扫掠、SDF 组合、局部形变、显式网格编辑和独立 Landscape 高度场。源定义、独立对象与 UE 地图修订可以查询，并通过修订记录撤销、重做和续改。
+在 AGLS 工程中用 `python -m alct geometry` 编辑几何文档。所有文档的生成对象集中到项目内的 `ALCT_Objects` 关卡，按文档分组。输入是带版本的 JSON 批次，覆盖参数形体、凹轮廓与孔洞、放样、空心扫掠、SDF 组合、局部形变、显式网格编辑和 Landscape 高度场。源定义和对象可查询，并可通过源数据修订撤销、重做和续改。
 
-Windows / UE 5.8.4 的预编译下载包含原生编辑器插件、Python 命令行、操作手册和示例。[GitHub Releases](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases)
+v0.4.0 提供 Windows / UE 5.8.4 的原生 Editor 插件和 AI 可调用的 Python 命令行。完整包可以直接运行命令行，也可以把其中的 `ue/ALCTEditor` 目录复制到工程的 `Plugins/ALCTEditor`。单独安装原生插件可下载独立插件包。[GitHub Releases](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases)
 
 | 入口 | 用途 |
 |---|---|
 | [几何操作手册](docs/geometry-workflow.md) | 环境配置、最小示例、坐标与提交约定 |
+| [AI 调用指南](docs/ai-integration.md) | JSON 输入输出、命令调用和重试约定 |
 | [操作批次 schema](schema/geometry-2.0.json) | 输入格式和白名单 |
 | [能力审计与测试矩阵](docs/kernel-audit.md) | 已实现、待完善、扩展和真实 UE 验收证据 |
 | `python -m alct capabilities` | 查询操作、形状和后端能力 |

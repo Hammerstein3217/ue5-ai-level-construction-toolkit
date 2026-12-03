@@ -72,13 +72,13 @@ def geometry_parser(subcommands):
     parser.add_argument("--project", default=os.environ.get("ALCT_PROJECT"))
     parser.add_argument("--editor", default=os.environ.get("ALCT_EDITOR"))
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ("execute", "query", "history", "undo", "redo", "raycast"):
+    for action in ("execute", "query", "history", "undo", "redo", "migrate", "raycast"):
         command = commands.add_parser(action)
         command.add_argument("document")
         if action == "execute":
             command.add_argument("file", help="Operation batch JSON file or - for stdin")
             command.add_argument("--preview", action="store_true")
-        elif action in {"undo", "redo"}:
+        elif action in {"undo", "redo", "migrate"}:
             command.add_argument("--expect-revision", type=int, required=True)
             command.add_argument("--request-id", required=True)
         elif action == "raycast":
@@ -102,7 +102,7 @@ def run_geometry(args):
     document = GeometryDocument(editor, args.document)
     if args.action == "execute":
         return document.execute(read(args.file), args.preview)
-    if args.action in {"undo", "redo"}:
+    if args.action in {"undo", "redo", "migrate"}:
         batch = {"schema_version": "2.0", "ops": [{"op": args.action}],
                  "expected_revision": args.expect_revision, "request_id": args.request_id}
         return document.execute(batch, navigate=args.action)
@@ -113,10 +113,11 @@ def run_geometry(args):
         if not isinstance(values, list) or not 1 <= len(values) <= 32:
             raise BlockoutError("INVALID_GEOMETRY", "Provide 1 to 32 rays.")
         rays = [dict(zip(("start_cm", "end_cm"), ray_points(points))) for points in values]
-        head = document.entry(args.revision)
-        document.assert_package(head)
-        report = editor.run("geometry_raycast", map=head["map"], rays=rays)
-        document.assert_package(head)
+        with editor.apply_lock():
+            head = document.entry(args.revision)
+            document.assert_package(head)
+            report = editor.run("geometry_raycast", map=head["map"], rays=rays)
+            document.assert_package(head)
         aliases = {obj["uuid"]: name for name, obj in head["content"]["objects"].items()}
         for hit in report["hits"]:
             if hit is not None and hit["object_id"] in aliases:
@@ -151,9 +152,9 @@ def main():
         if args.command == "capabilities":
             result.update(ok=True, data={
                 "commands": ["capabilities", "geometry", "blockout", "validate", "road-bounds", "diff", "photo-prop"],
-                "geometry": {"schema": "2.0", "commands": ["execute", "query", "history", "undo", "redo", "raycast"],
+                "geometry": {"schema": "2.0", "commands": ["execute", "query", "history", "undo", "redo", "migrate", "raycast"],
                              "operations": list(OPS), "shapes": list(SHAPES) + sorted(KINDS),
-                             "persistence": "immutable standalone UE revisions and source snapshots",
+                             "persistence": "one shared UE map per project and independent source revisions",
                              "undo_mode": "revision snapshots",
                              "collision": "static complex mesh, UE visibility raycast"},
                 "photo_prop": {"experimental": True, "inputs": "two opposing side photos and game-art scale"},

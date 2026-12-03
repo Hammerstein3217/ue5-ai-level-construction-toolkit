@@ -50,9 +50,12 @@ def tube(shape):
         fail("Invalid tube radii, wall thickness or side count.")
     if any(math.dist(a, b) <= 2 * outer for a, b in zip(path, path[1:])):
         fail("A tube segment is too short for the requested radius.")
-    directions = [unit(sub(b, a)) for a, b in zip(path, path[1:])]
-    if any(dot(a, b) < 0 for a, b in zip(directions, directions[1:])):
+    segments = [sub(b, a) for a, b in zip(path, path[1:])]
+    # Check before normalization, allowing only roundoff at the right-angle boundary.
+    if any(math.fsum(x * y for x, y in zip(a, b)) < -8 * math.ulp(math.hypot(*a) * math.hypot(*b))
+           for a, b in zip(segments, segments[1:])):
         fail("Path turns above 90 degrees require a separate joint.")
+    directions = [unit(segment) for segment in segments]
     tangents = directions[:1] + [unit(tuple(x + y for x, y in zip(a, b)))
                                   for a, b in zip(directions, directions[1:])] + directions[-1:]
     axes = [(1, 0, 0), (0, 1, 0), (0, 0, 1)]
@@ -134,21 +137,28 @@ def field(node, depth=0):
     return blend
 
 
-def sdf(shape):
+def sdf(shape, stabilize=False):
     if not fields(shape, {"kind", "field", "bounds_cm", "cell_cm"}):
         fail("Provide field, bounds_cm and cell_cm.")
     box, cell = shape["bounds_cm"], shape["cell_cm"]
     if not vector(box, 6, -10000, 10000) or not bounded(cell, 0.1, 1000):
         fail("Invalid SDF bounds or cell_cm.")
     dimensions = [math.ceil((hi - lo) / cell) + 1 for lo, hi in zip(box[:3], box[3:])]
-    if min(dimensions) < 3 or math.prod(dimensions) > 64000:
-        fail("Use at least three stations per axis and at most 64000 samples.", "BUDGET_EXCEEDED")
+    sample_count = math.prod(dimensions)
+    if min(dimensions) < 3:
+        fail(f"SDF grid {dimensions} needs at least three stations per axis.", "BUDGET_EXCEEDED")
+    if sample_count > 64000:
+        fail(f"SDF grid {dimensions} needs {sample_count} samples. Increase cell_cm to fit the 64000-sample limit.",
+             "BUDGET_EXCEEDED")
     distance = field(shape["field"])
     ranges = [range(n) for n in dimensions]
     stations = list(product(*ranges))
     points = [tuple(lo + (hi - lo) * index / (n - 1) for lo, hi, index, n in zip(box[:3], box[3:], at, dimensions))
               for at in stations]
     values = [distance(p) - cell * 1e-6 for p in points]
+    if stabilize:
+        # Keep each sample's sign while moving near-grid intersections off the vertices.
+        values = [math.copysign(max(abs(value), cell * 0.001), value) for value in values]
     if any(value <= 0 and any(i in (0, n - 1) for i, n in zip(at, dimensions))
            for at, value in zip(stations, values)):
         fail("Surface reaches the sample boundary. Enlarge the SDF bounds.", "SDF_CLIPPED")
@@ -191,7 +201,13 @@ def sdf(shape):
                 face(a, d, c, outside[0])
     if not triangles:
         fail("The sample grid did not resolve any surface.", "SDF_EMPTY")
-    return mesh(vertices, triangles)
+    result = mesh(vertices, triangles)
+    if valid_shell(result["vertices_cm"], triangles):
+        return result
+    if not stabilize:
+        return sdf(shape, stabilize=True)
+    fail("The sample grid produced degenerate triangles or an invalid shell. Adjust bounds_cm or cell_cm.",
+         "SDF_INVALID_MESH")
 
 
 def deform(shape):
@@ -222,7 +238,10 @@ def deform(shape):
                 weight = (1 - ratio * ratio) ** 2
                 moved = [value + delta * weight for value, delta in zip(moved, control["delta_cm"])]
         vertices.append(moved)
-    return mesh(vertices, result["triangles"])
+    deformed = mesh(vertices, result["triangles"])
+    if "normal_angle_deg" in result:
+        deformed["normal_angle_deg"] = result["normal_angle_deg"]
+    return deformed
 
 
 def evaluate(shape):

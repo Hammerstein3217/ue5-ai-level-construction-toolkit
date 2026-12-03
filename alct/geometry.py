@@ -7,12 +7,13 @@ import re
 from time import perf_counter
 import uuid
 
-from .blockout import BlockoutError, canonical, change_summary, digest, fields, map_path, validate_plan, vector
-from .editor import file_hash, preview_token, read_path, write_json
+from .blockout import GEOMETRY_MAP, BlockoutError, canonical, change_summary, digest, fields, validate_plan, vector
+from .editor import file_hash, read_path
 from .evaluator import ENGINE_VERSION, KINDS, evaluate
 from .heightfield import edit as edit_heightfield
 from .heightfield import sample as sample_heightfield
 from .mesh_data import split_face, valid_shell
+from .workspace import GeometryWorkspace
 
 
 ALIAS = re.compile(r"[a-z][a-z0-9_]{0,43}")
@@ -28,7 +29,7 @@ OPS = {
     "object.delete": ({"target"}, set()),
     "mesh.move_vertices": ({"target", "shape_sha256", "indices", "delta_cm"}, set()),
     "mesh.split_face": ({"target", "shape_sha256", "index"}, set()),
-    "terrain.create": ({"origin_cm", "quads", "cell_cm", "base_cm"}, set()),
+    "terrain.create": ({"origin_cm", "quads", "cell_cm", "base_cm"}, {"material_path"}),
     "terrain.patch": ({"mode", "bounds", "value_cm"}, {"falloff_cells"}),
 }
 
@@ -220,6 +221,7 @@ class GeometryDocument:
         self.editor = editor
         self.document = alias(document)
         self.directory = editor.saved / "geometry" / self.document
+        self.workspace = GeometryWorkspace(editor)
 
     def entries(self):
         return [read_path(path) for path in sorted(self.directory.glob("revision_[0-9][0-9][0-9].json"))]
@@ -234,6 +236,14 @@ class GeometryDocument:
         return read_path(path)
 
     def assert_package(self, entry):
+        if entry["map"] == GEOMETRY_MAP:
+            state = self.workspace.state()
+            deployed = state["documents"].get("geo_" + self.document)
+            if not deployed or deployed["revision"] != entry["revision"]:
+                fail("This revision is available as source data. Use undo/redo to inspect it in UE.",
+                     "HISTORICAL_MAP_UNAVAILABLE")
+            self.workspace.assert_current(state)
+            return
         path = self.editor.level_file(entry["map"])
         if not path.is_file() or file_hash(path) != entry["package_sha256"]:
             fail("The UE package changed or is missing. Inspect it before editing.",
@@ -276,45 +286,56 @@ class GeometryDocument:
     def execute(self, batch, preview=False, navigate=None):
         if preview:
             return self.prepare(batch, self.entries(), navigate, preview=True)
-        import msvcrt
-
-        self.directory.mkdir(parents=True, exist_ok=True)
-        with (self.directory / "write.lock").open("a+b") as lock:
-            lock.seek(0)
-            try:
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-            except OSError:
-                fail("Another command is updating this geometry document.", "PROJECT_BUSY")
+        with self.editor.apply_lock():
+            self.workspace.recover_completed()
+            self.directory.mkdir(parents=True, exist_ok=True)
             entries = self.entries()
             pending = self.directory / "pending.json"
             if pending.is_file():
                 signature = read_path(pending)["request_sha256"]
                 if any(entry["request_sha256"] == signature for entry in entries):
                     pending.unlink()
+                else:
+                    fail("Finish the interrupted legacy geometry commit before migrating this document.", "PENDING_COMMIT")
             return self.prepare(batch, entries, navigate, preview=False)
 
     def prepare(self, batch, entries, navigate, preview):
         started = perf_counter()
         validate_request(batch)
         signature = digest({"batch": batch, "navigate": navigate})
+        state = self.workspace.state()
+        deployed = state["documents"].get("geo_" + self.document)
         for entry in entries:
             if entry["request_id"] == batch["request_id"]:
                 if entry["request_sha256"] != signature:
                     fail("This request_id is already associated with other operations.", "REQUEST_CONFLICT")
-                self.assert_package(entry)
+                if entry["map"] == GEOMETRY_MAP:
+                    self.workspace.assert_current(state)
+                else:
+                    self.assert_package(entry)
                 return {**entry["result"], "replayed": True}
         head = entries[-1] if entries else None
         current = head["revision"] if head else 0
         if batch["expected_revision"] != current:
             fail(f"Expected revision {batch['expected_revision']} but head is {current}.", "STALE_STATE")
+        shared_revision = current if head and head["map"] == GEOMETRY_MAP else None
+        if shared_revision != (deployed["revision"] if deployed else None):
+            fail("The source document and the shared map index are out of sync.", "STALE_STATE")
         if head:
-            self.assert_package(head)
+            if shared_revision is None:
+                self.assert_package(head)
             if head.get("generator_version", 1) != ENGINE_VERSION:
                 fail("The source generator version has changed. Migrate before editing.", "GENERATOR_MISMATCH")
         prior_content = head["content"] if head else blank()
         source_revisions = list(head["source_revisions"]) if head else [0]
         cursor = head["cursor"] if head else 0
-        if navigate:
+        if navigate == "migrate":
+            if not head:
+                fail("This document has no revision to migrate.", "MISSING_REVISION")
+            if deployed:
+                fail("This document is already in the shared map.", "ALREADY_MIGRATED")
+            content = prior_content
+        elif navigate:
             cursor += -1 if navigate == "undo" else 1
             if not 0 <= cursor < len(source_revisions):
                 fail(f"No snapshot available to {navigate}.", "HISTORY_BOUNDARY")
@@ -326,9 +347,10 @@ class GeometryDocument:
             cursor += 1
         plan = compiled(self.document, current + 1, content)
         previous = compiled(self.document, current, prior_content) if current else None
+        self.workspace.check_heightfield(plan, state)
         changes = change_summary(previous, plan)
         aliases = {obj["uuid"]: name for state in (prior_content, content) for name, obj in state["objects"].items()}
-        result = {"request_id": batch["request_id"], "revision": current + 1, "map": map_path(plan),
+        result = {"request_id": batch["request_id"], "revision": current + 1, "map": GEOMETRY_MAP,
                   "source_sha256": digest(content), "generator_version": ENGINE_VERSION,
                   "changes": {kind: [aliases[ident] for ident in ids] for kind, ids in changes.items() if kind != "unchanged"},
                   "unchanged_count": len(changes["unchanged"]),
@@ -336,26 +358,13 @@ class GeometryDocument:
         if "heightfield" in content or "heightfield" in prior_content:
             result["heightfield_changed"] = content.get("heightfield") != prior_content.get("heightfield")
         if preview:
+            if not self.workspace.journal.is_file():
+                self.workspace.assert_current(state)
             return {**result, "preview": True}
 
-        pending = self.directory / "pending.json"
-        if pending.is_file() and read_path(pending)["request_sha256"] != signature:
-            fail("An unfinished commit exists. Retry its original request before proceeding.", "PENDING_COMMIT")
-        write_json(pending, {"request_sha256": signature, "request_id": batch["request_id"], "batch": batch,
-                             "navigate": navigate, "map": map_path(plan)})
-        token = preview_token(plan, head["package_sha256"] if head else None, None)
-        try:
-            report = self.editor.apply(plan, token)
-        except Exception:
-            if not self.editor.level_file(map_path(plan)).exists():
-                pending.unlink()
-            raise
-        result["verification"] = report
         entry = {**result, "request_sha256": signature, "content": content, "cursor": cursor,
-                 "source_revisions": source_revisions, "package_sha256": report["package_sha256"], "result": result}
-        write_json(self.directory / f"revision_{current + 1:03d}.json", entry)
-        pending.unlink()
-        return result
+                 "source_revisions": source_revisions, "result": result}
+        return self.workspace.commit(self.document, entry, plan, previous, state, batch, navigate)
 
 
 def ray_points(values):

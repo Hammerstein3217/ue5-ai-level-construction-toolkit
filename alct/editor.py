@@ -1,6 +1,7 @@
 """Local, single-job commandlet transport for the AGLS blockout backend."""
 
 import hashlib
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import subprocess
@@ -129,15 +130,24 @@ class Editor:
                 "EDITOR_NOT_FOUND", "Pass UnrealEditor-Cmd.exe with --editor or ALCT_EDITOR."
             )
         flags = []
+        enabled = ["PythonScriptPlugin", "GeometryScripting"]
         if native_plugin:
             bundled = ROOT / "ue" / "ALCTEditor"
+            installed = self.project.parent / "Plugins" / "ALCTEditor" / "ALCTEditor.uplugin"
             has_binary = (bundled / "Binaries" / "Win64" / "UnrealEditor-ALCTEditor.dll").is_file()
-            plugin = (bundled if has_binary else self.saved / "NativePlugin") / "ALCTEditor.uplugin"
+            plugin = installed if installed.is_file() else (
+                bundled if has_binary else self.saved / "NativePlugin"
+            ) / "ALCTEditor.uplugin"
             if not plugin.is_file():
-                raise BlockoutError("NATIVE_MODULE_UNAVAILABLE", f"Build the plugin package at {plugin.parent}.")
+                raise BlockoutError(
+                    "NATIVE_MODULE_UNAVAILABLE", f"Install ALCTEditor at {installed.parent} or build it at {plugin.parent}."
+                )
             if action != "probe" and read_path(plugin)["Version"] < 2:
                 raise BlockoutError("NATIVE_MODULE_UNAVAILABLE", "Build the ALCTEditor 0.2 terrain module.")
-            flags = ["-Plugin=" + plugin.as_posix(), "-EnablePlugins=ALCTEditor"]
+            if plugin != installed:
+                flags.append("-Plugin=" + plugin.as_posix())
+            enabled.append("ALCTEditor")
+        flags.append("-EnablePlugins=" + ",".join(enabled))
         jobs = self.saved / "jobs"
         jobs.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(dir=jobs))
@@ -191,7 +201,11 @@ class Editor:
         return {**result, "package_sha256": before}
 
     def apply(self, plan, token, details=False):
-        # UE output names are chosen by revision. Serialize workers for this project.
+        with self.apply_lock():
+            return self._apply_locked(plan, token, details)
+
+    @contextmanager
+    def apply_lock(self):
         if os.name != "nt":
             raise BlockoutError("UNSUPPORTED_CAPABILITY", "The AGLS editor apply backend requires Windows.")
         import msvcrt
@@ -203,7 +217,7 @@ class Editor:
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
             except OSError as exc:
                 raise BlockoutError("PROJECT_BUSY", "Another ALCT process is applying a revision.") from exc
-            return self._apply_locked(plan, token, details)
+            yield
 
     def _apply_locked(self, plan, token, details):
         previous, base = self.source_state(plan)

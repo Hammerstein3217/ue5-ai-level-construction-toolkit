@@ -12,7 +12,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 MODE = sys.argv[1] if len(sys.argv) > 1 else "--base"
 DOCUMENT = MODE.removeprefix("--").replace("-", "_") + "_" + str(int(time.time()))
-OUTPUT = ROOT.parents[1] / "Saved" / "ALCT" / "geometry_matrix"
+PROJECT_ROOT = Path(os.environ["ALCT_PROJECT"]).resolve().parent if "ALCT_PROJECT" in os.environ else ROOT.parents[1]
+OUTPUT = PROJECT_ROOT / "Saved" / "ALCT" / "geometry_matrix"
 RESULT = {"document": DOCUMENT, "commands": []}
 
 

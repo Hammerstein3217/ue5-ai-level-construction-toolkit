@@ -12,7 +12,7 @@ PATCH_LIMIT = 128
 
 
 def edit(content, kind, arguments):
-    from .blockout import BlockoutError, canonical, vector
+    from .blockout import ASSET_PATH, BlockoutError, canonical, vector
 
     def fail(message):
         raise BlockoutError("INVALID_HEIGHTFIELD", message)
@@ -32,6 +32,10 @@ def edit(content, kind, arguments):
             fail("Expected cell_cm from 100 to 1000.")
         if type(arguments["base_cm"]) is not int or not -32768 <= arguments["base_cm"] <= 32767:
             fail("Expected an integer base height from -32768 to 32767 cm.")
+        if "material_path" in arguments:
+            path = arguments["material_path"]
+            if not isinstance(path, str) or len(path) > 240 or not ASSET_PATH.fullmatch(path):
+                fail("Expected a UE Landscape material package path.")
         content["heightfield"] = {**deepcopy(arguments), "patches": []}
         return
     if source is None:

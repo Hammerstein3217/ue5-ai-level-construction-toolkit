@@ -101,7 +101,8 @@
         "origin_cm": {"$ref": "#/$defs/position"},
         "quads": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"enum": [63, 126, 189, 252]}},
         "cell_cm": {"type": "number", "minimum": 100, "maximum": 1000},
-        "base_cm": {"type": "integer", "minimum": -32768, "maximum": 32767}
+        "base_cm": {"type": "integer", "minimum": -32768, "maximum": 32767},
+        "material_path": {"$ref": "#/$defs/asset"}
       }
     },
     "terrain_patch": {

@@ -59,6 +59,32 @@ class GeometryTests(unittest.TestCase):
                 evaluate(variant)
             self.assertEqual(caught.exception.details["code"], code)
 
+    def test_exact_right_angle_sweep_from_acceptance_report(self):
+        tube = {"kind": "tube_sweep", "path_cm": [[0, 0, 0], [200, 0, 0], [350, 150, 100], [300, 100, 250]],
+                "outer_radius_cm": 30, "inner_radius_cm": 22, "sides": 24}
+        generated = evaluate(tube)
+        self.assertEqual(len(generated["vertices_cm"]), 192)
+        self.assertEqual(len(generated["triangles"]), 384)
+        change(blank(), "right_angle", {"op": "shape.define", "id": "tube", "shape": tube})
+        obtuse = {**tube, "path_cm": tube["path_cm"][:3] + [[300, 100, 249.99]]}
+        with self.assertRaisesRegex(BlockoutError, "above 90 degrees"):
+            evaluate(obtuse)
+
+    def test_sdf_grid_aligned_cave_from_acceptance_report(self):
+        first = {"op": "sphere", "center_cm": [-110, 0, 105], "radius_cm": 129}
+        middle = {"op": "sphere", "center_cm": [0, 5, 115], "radius_cm": 147}
+        last = {"op": "sphere", "center_cm": [125, -10, 95], "radius_cm": 116}
+        lobes = {"op": "smooth_union", "a": first, "b": middle, "radius_cm": 36}
+        rock = {"op": "smooth_union", "a": lobes, "b": last, "radius_cm": 36}
+        lower = {"op": "box", "center_cm": [0, 0, 60], "half_size_cm": [46, 230, 31]}
+        upper = {"op": "box", "center_cm": [7, 0, 92], "half_size_cm": [40, 230, 21]}
+        shape = {"kind": "sdf", "bounds_cm": [-283, -182, -65, 285, 182, 285], "cell_cm": 18,
+                 "field": {"op": "subtract", "a": rock, "b": {"op": "union", "a": lower, "b": upper}}}
+        generated = evaluate(shape)
+        self.assertEqual(len(generated["vertices_cm"]), 6632)
+        self.assertEqual(len(generated["triangles"]), 13264)
+        change(blank(), "grid_aligned", {"op": "shape.define", "id": "cave", "shape": shape})
+
     def test_terrain_patch_range_and_failed_batch_does_not_change_source(self):
         state = change(blank(), "ground",
                        {"op": "terrain.create", "origin_cm": [0, 0, 0], "quads": [63, 63],

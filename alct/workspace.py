@@ -1,0 +1,147 @@
+"""Commit geometry documents into one project map under the project apply lock."""
+
+import os
+from pathlib import Path
+import shutil
+import tempfile
+from time import perf_counter
+
+from .blockout import GEOMETRY_MAP, BlockoutError, change_summary, compact_changes, digest
+from .editor import file_hash, read_path, write_json
+
+
+class GeometryWorkspace:
+    def __init__(self, editor):
+        self.editor = editor
+        root = editor.saved / "geometry"
+        self.index = root / "workspace.json"
+        self.journal = root / "workspace-pending.json"
+        self.backup = root / "workspace-before.bin"
+        self.package = editor.level_file(GEOMETRY_MAP)
+
+    def state(self):
+        return read_path(self.index) if self.index.is_file() else {"package_sha256": None, "documents": {}}
+
+    def package_hash(self):
+        return file_hash(self.package) if self.package.is_file() else None
+
+    def assert_current(self, state):
+        if self.package_hash() != state["package_sha256"]:
+            raise BlockoutError("EXTERNAL_EDIT", f"{GEOMETRY_MAP} changed or is missing. Inspect it before editing.")
+
+    def check_heightfield(self, plan, state):
+        if "heightfield" in plan and any(info["heightfield"] for name, info in state["documents"].items()
+                                         if name != plan["plan_id"]):
+            raise BlockoutError("UNSUPPORTED_CAPABILITY", "The shared level supports one ALCT Landscape.")
+
+    def recover_completed(self):
+        if self.journal.is_file():
+            pending = read_path(self.journal)
+            if "entry" in pending:
+                self.finish(pending)
+
+    def finish(self, pending):
+        entry = pending["entry"]
+        if self.package_hash() != entry["package_sha256"]:
+            raise BlockoutError("EXTERNAL_EDIT", "The shared map changed while finalizing a verified commit.")
+        stored = self.state()
+        if stored not in (pending["before"], pending["after"]):
+            raise BlockoutError("STALE_STATE", "The shared map index changed during commit.")
+        directory = self.index.parent / pending["document"]
+        path = directory / f'revision_{entry["revision"]:03d}.json'
+        if path.is_file() and read_path(path) != entry:
+            raise BlockoutError("STALE_STATE", "The source revision changed during commit.")
+        write_json(path, entry)
+        write_json(self.index, pending["after"])
+        self.clean()
+
+    def clean(self):
+        self.journal.unlink(missing_ok=True)
+        self.backup.unlink(missing_ok=True)
+
+    def restore(self, pending):
+        old = pending["before"]["package_sha256"]
+        current = self.package_hash()
+        if current == old:
+            self.clean()
+        elif current is not None and current == pending.get("written_sha256"):
+            if old is None:
+                self.package.unlink()
+            else:
+                if not self.backup.is_file() or file_hash(self.backup) != old:
+                    raise BlockoutError("RECOVERY_REQUIRED", "The backup of the shared map failed its fingerprint check.")
+                with tempfile.NamedTemporaryFile(dir=self.package.parent, suffix=".tmp", delete=False) as handle:
+                    temporary = Path(handle.name)
+                try:
+                    shutil.copyfile(self.backup, temporary)
+                    if self.package_hash() != current:
+                        raise BlockoutError("EXTERNAL_EDIT", "The shared map changed while rolling back.")
+                    os.replace(temporary, self.package)
+                finally:
+                    temporary.unlink(missing_ok=True)
+            self.clean()
+
+    def commit(self, document, entry, plan, previous, state, batch, navigate):
+        records = state["documents"]
+        members = {name: info["plan_sha256"] for name, info in records.items()}
+        owner = plan["plan_id"]
+        before = state["package_sha256"]
+        pending = read_path(self.journal) if self.journal.is_file() else None
+        if pending and (pending["document"], pending["request_sha256"], pending["before"]) != (
+            document, entry["request_sha256"], state
+        ):
+            raise BlockoutError("PENDING_COMMIT", "Retry the unfinished geometry request before editing the shared map.")
+        if not pending:
+            self.assert_current(state)
+            if before is not None:
+                shutil.copyfile(self.package, self.backup)
+                if file_hash(self.backup) != before:
+                    raise BlockoutError("STALE_STATE", "The shared map changed while backing it up.")
+            pending = {"document": document, "request_sha256": entry["request_sha256"], "before": state,
+                       "batch": batch, "navigate": navigate}
+            write_json(self.journal, pending)
+
+        actual = self.package_hash()
+        retry = actual != before
+        if retry and (actual is None or actual != pending.get("written_sha256", actual)):
+            raise BlockoutError("EXTERNAL_EDIT", "The shared map changed during an unfinished commit.")
+        timings = {}
+        undo_plan = previous if owner in records else None
+        native = "heightfield" in plan or (undo_plan is not None and "heightfield" in undo_plan)
+        try:
+            if not retry:
+                started = perf_counter()
+                write_result = self.editor.run(
+                    "apply", native_plugin=native, plan=plan, previous=undo_plan, base_sha256=before,
+                    workspace=members,
+                )
+                pending["written_sha256"] = write_result.pop("package_sha256")
+                pending["write_report"] = write_result
+                write_json(self.journal, pending)
+                timings["submit_and_save"] = round(1000 * (perf_counter() - started))
+            sha = pending.get("written_sha256", actual)
+            if not sha or self.package_hash() != sha:
+                raise BlockoutError("EXTERNAL_EDIT", "The shared map changed before verification.")
+            started = perf_counter()
+            members[owner] = digest(plan)
+            verification = self.editor.run("verify", native_plugin=native, plan=plan, workspace=members)
+            if self.package_hash() != sha:
+                raise BlockoutError("EXTERNAL_EDIT", "The shared map changed during verification.")
+            timings["reload_and_verify"] = round(1000 * (perf_counter() - started))
+        except Exception:
+            self.restore(pending)
+            raise
+
+        verification.update(package_sha256=sha, reused_revision=retry, timings_ms=timings,
+                            changes=compact_changes(change_summary(undo_plan, plan)))
+        if "heightfield_write" in pending.get("write_report", {}):
+            verification["heightfield_write"] = pending["write_report"]["heightfield_write"]
+        entry = {**entry, "package_sha256": sha}
+        entry["result"]["verification"] = verification
+        entry["verification"] = verification
+        new_record = {"revision": plan["revision"], "plan_sha256": members[owner], "heightfield": "heightfield" in plan}
+        after = {"package_sha256": sha, "documents": {**records, owner: new_record}}
+        pending.update(entry=entry, after=after)
+        write_json(self.journal, pending)
+        self.finish(pending)
+        return entry["result"]

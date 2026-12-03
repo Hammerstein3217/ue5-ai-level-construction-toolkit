@@ -113,6 +113,7 @@
       "type": "object", "additionalProperties": false, "required": ["kind", "vertices_cm", "triangles"],
       "properties": {
         "kind": {"const": "mesh"},
+        "normal_angle_deg": {"type": "number", "minimum": 1, "maximum": 175},
         "vertices_cm": {
           "type": "array", "minItems": 4, "maxItems": 8192,
           "items": {"type": "array", "minItems": 3, "maxItems": 3,

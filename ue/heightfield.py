@@ -30,7 +30,11 @@ def apply_heightfield(old, new, actor, owner, actors):
         return {"mode": "removed"}
     samples = heights(canonical(new))
     if old is None:
-        landscape = native().create_terrain(*grid_args(new, samples), None)
+        path = new.get("material_path")
+        material = u.load_asset(path) if path else None
+        if path and not isinstance(material, u.MaterialInterface):
+            raise BlockoutError("INVALID_ASSET", f"Could not load Landscape material {path}.")
+        landscape = native().create_terrain(*grid_args(new, samples), material)
         if not landscape:
             raise BlockoutError("LANDSCAPE_FAILED", "Could not import the ALCT heightfield.")
         landscape.tags = [owner, TAG_HEIGHTFIELD]
@@ -50,6 +54,11 @@ def verify_heightfield(source, actor):
         raise BlockoutError("OWNERSHIP_CONFLICT", "The ALCT heightfield Actor differs from the source.")
     if source is None:
         return None
+    path = source.get("material_path")
+    if path:
+        material = actor.get_editor_property("landscape_material")
+        if not material or material.get_path_name().split(".")[0] != path:
+            raise BlockoutError("MATERIAL_MISMATCH", "The shared Landscape material differs from its source.")
     samples = heights(canonical(source))
     qw, qh = source["quads"]
     ox, oy, oz = source["origin_cm"]
