@@ -80,6 +80,8 @@ function refreshActions() {
   $("open-draft").disabled = state.busy || !state.key;
   $("load-draft").disabled = state.busy || !$("draft-select").value;
   $("revise").disabled = state.busy || !state.layout;
+  $("open-terrain").disabled = state.busy || !state.layout;
+  $("terrain-import").disabled = state.busy;
   $("open-build").disabled = state.busy || !state.review?.passed;
   $("build").disabled = state.busy || !state.approval || !$("target-confirm").checked;
   for (const id of ["target-mode", "target", "target-confirm"]) $(id).disabled = state.busy;
@@ -95,6 +97,54 @@ $("module-file").onchange = () => run(async () => {
   await showLayout(result.layout, result.review);
   $("module-file").value = "";
   status("已合并楼栋变更，可查看分层或保存草案。");
+});
+
+$("open-terrain").onclick = () => {
+  const source = state.layout?.heightfield;
+  if (source) {
+    $("terrain-grid").value = source.quads.map(n => n + 1).join(" ");
+    $("terrain-origin").value = source.origin_cm.join(" ");
+    $("terrain-cell").value = source.cell_cm;
+  } else {
+    $("terrain-grid").value = "253 253";
+    $("terrain-origin").value = state.layout.regions.reduce(([x,y,z], region) =>
+      [Math.min(x, region.bounds_cm[0]), Math.min(y, region.bounds_cm[1]), Math.min(z, region.floor_z_cm)],
+      [Infinity, Infinity, Infinity]).join(" ");
+    $("terrain-cell").value = 100;
+  }
+  for (const id of ["terrain-grid", "terrain-origin", "terrain-cell"]) $(id).disabled = !!source;
+  $("terrain-export").disabled = !source?.heightmap_r16;
+  $("terrain-file").value = "";
+  $("terrain-dialog").showModal();
+};
+
+$("terrain-export").onclick = () => {
+  const binary = atob(state.layout.heightfield.heightmap_r16);
+  const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], {type:"application/octet-stream"}));
+  const file = element("a");
+  file.href = url;
+  file.download = state.layout.id + ".r16";
+  file.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+$("terrain-import").onclick = () => run(async () => {
+  const file = $("terrain-file").files[0];
+  if (!file) throw new Error("请选择 R16 高度图。");
+  if (file.size > 2 * 505 * 505) throw new Error("高度图超出当前 505 × 505 顶点上限。");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  const readNumbers = id => $(id).value.trim().split(/\s+/).map(Number);
+  const existing = state.layout.heightfield;
+  const source = {quads:readNumbers("terrain-grid").map(n => n - 1), origin_cm:readNumbers("terrain-origin"),
+    cell_cm:Number($("terrain-cell").value), heightmap_r16:btoa(binary), base_cm:0, patches:[]};
+  if (existing?.material_path) source.material_path = existing.material_path;
+  const result = await request("/api/terrain", {layout:state.layout, source});
+  await showLayout(result.layout, null, true);
+  $("terrain-dialog").close();
+  status(`已导入 ${result.grid.quads.map(n => n + 1).join(" × ")} 高度图 · 间距 ${result.grid.cell_cm} cm`);
 });
 
 function invalidateApproval() {
@@ -717,7 +767,8 @@ $("preview").onclick = () => run(async () => {
     showBuildProgress({kind:"failed", title:"预览失败", message:error.message});
     throw error;
   }
-  state.approval = data.approval;
+  const terrain = data.terrain_edits;
+  state.approval = terrain?.overlap_vertices ? null : data.approval;
   const changes = data.changes;
   const manual = data.manual_edits;
   const batch = data.performance;
@@ -727,10 +778,12 @@ $("preview").onclick = () => run(async () => {
     (batch ? "\n合批后预计 " + batch.ue_actors + " 个 Actor，源构件仍可编辑。" : "") +
     (manual ? "\n保留场景手工改动 · 移动 " + manual.moved + " · 已删除 " + manual.deleted +
       " · 手工副本 " + manual.duplicates + " · 受保护 Actor " + manual.external_preserved : "") +
+    (terrain ? `\n地形更新 ${terrain.changed_samples} 个采样 · 保留 ${terrain.manual_vertices} 个手工采样` : "") +
+    (terrain?.overlap_vertices ? `\n其中 ${terrain.overlap_vertices} 个采样与手工雕刻重叠。请调整修改范围后再构建。` : "") +
     (mode === "existing" ? "\n请在 UE 中保存目标关卡并切换到其他关卡。" : "");
-  $("build-preview").hidden = false; $("target-confirm-wrap").hidden = false;
+  $("build-preview").hidden = false; $("target-confirm-wrap").hidden = !state.approval;
   $("target-confirm").checked = false;
-  status("已预览。确认目标后可构建。");
+  status(state.approval ? "已预览。确认目标后可构建。" : "已预览。地形编辑存在重叠。", !state.approval);
 });
 $("build").onclick = () => run(async () => {
   if (!state.approval || !$("target-confirm").checked) return;

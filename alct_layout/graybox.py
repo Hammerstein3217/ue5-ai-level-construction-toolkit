@@ -1,29 +1,42 @@
 """Building-level draft composition and Landscape previews for Paper Layout."""
 
 from copy import deepcopy
-from functools import lru_cache
-import json
-
 from alct.blockout import BlockoutError, canonical, fields
-from alct.heightfield import HEIGHT_ZERO, edit, ground_sampler, heights
+from alct.heightfield import HEIGHT_ZERO, edit, generate, ground_sampler, heights, same_grid, terrain_source
 
 
-@lru_cache(maxsize=8)
-def checked_terrain(encoded):
-    source=json.loads(encoded)
-    content={}
-    edit(content,'terrain.create',{k:v for k,v in source.items() if k!='patches'})
-    for row in source['patches']:
-        if not fields(row,{'mode','bounds','value_cm'},{'falloff_cells'}):
-            raise BlockoutError('INVALID_HEIGHTFIELD','地形局部操作字段无效。')
-        edit(content,'terrain.patch',row)
-    return content['heightfield']
-
-
-def terrain_source(source):
-    if not fields(source,{'origin_cm','quads','cell_cm','base_cm','patches'},{'material_path'}) or not isinstance(source['patches'],list):
-        raise BlockoutError('INVALID_HEIGHTFIELD','缺少地形坐标、采样或局部操作。')
-    return checked_terrain(canonical(source))
+def layout_terrain(layout, *, recipe=None, source=None, patches=None):
+    if recipe is not None and source is not None:
+        raise BlockoutError("INVALID_HEIGHTFIELD", "Send a terrain recipe or a complete R16 grid.")
+    if recipe is not None:
+        source, _ = generate(recipe)
+    previous = layout.get("heightfield")
+    if source is not None:
+        terrain_source(source)
+        if "heightmap_r16" not in source:
+            raise BlockoutError("INVALID_HEIGHTFIELD", "The source needs a 16-bit R16 base.")
+        if previous:
+            if "heightmap_r16" not in previous or not same_grid(previous, source):
+                raise BlockoutError("TERRAIN_GRID_CHANGED", "Use the same R16 grid, datum and XY spacing for a terrain revision.")
+            source = {**source, "patches": previous["patches"]}
+    else:
+        source = previous
+    if source is None:
+        raise BlockoutError("INVALID_HEIGHTFIELD", "Generate or import a terrain base first.")
+    layout = {**layout, "heightfield": deepcopy(source)}
+    if recipe is not None:
+        layout["terrain_recipe"] = recipe
+    elif previous is None or previous.get("heightmap_r16") != source.get("heightmap_r16"):
+        layout.pop("terrain_recipe", None)
+    if patches is not None:
+        if not isinstance(patches, list):
+            raise BlockoutError("INVALID_HEIGHTFIELD", "Terrain patches must be a list.")
+        for row in patches:
+            if not fields(row, {"mode", "bounds", "value_cm"}, {"falloff_cells"}):
+                raise BlockoutError("INVALID_HEIGHTFIELD", "Invalid terrain patch fields.")
+            edit(layout, "terrain.patch", row)
+    terrain_source(layout["heightfield"])
+    return layout
 
 
 def terrain_preview(source):
@@ -31,6 +44,9 @@ def terrain_preview(source):
     grid=heights(canonical(source))
     # Omit interior columns with no horizontal grade change. Keep excavation edges at native resolution.
     columns={0,w,*(min(w,i+8) for i in range(0,w,8))}
+    if 'heightmap_r16' in source:
+        # R16 can change at every sample. Allow a full-resolution preview on smaller maps.
+        columns.update(range(0, w+1, 1 if w*h <= 64000 else 2))
     for patch in source['patches']:
         a,_,b,_=patch['bounds']
         if patch.get('falloff_cells'):

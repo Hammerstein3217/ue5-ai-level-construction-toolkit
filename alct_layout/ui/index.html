@@ -30,6 +30,7 @@
         <input id="reference" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,.txt,.md,.json" hidden>
         <div class="pair"><button class="primary" id="author">生成布局</button><button id="revise">AI 修改</button></div>
         <button class="link metrics-link" id="open-metrics">角色尺度与移动参数</button>
+        <button class="link metrics-link" id="open-terrain">地形高度图</button>
       </section>
       <section class="region-section">
         <div class="section-title"><h2>空间结构</h2><span id="region-count" class="pill"></span></div>
@@ -94,6 +95,16 @@
     <button id="probe">读取 UE 角色默认数据</button>
     <div id="metric-fields"></div>
     <button class="primary" id="apply-metrics">使用这些尺度</button>
+  </dialog>
+  <dialog id="terrain-dialog" aria-labelledby="terrain-title">
+    <form method="dialog" class="dialog-close"><button aria-label="关闭">×</button></form>
+    <h2 id="terrain-title">地形高度图</h2>
+    <label for="terrain-file">16 位 R16 文件</label>
+    <input id="terrain-file" type="file" accept=".r16">
+    <label for="terrain-grid">顶点数（X Y）</label><input id="terrain-grid" type="text" inputmode="numeric" value="253 253">
+    <label for="terrain-origin">原点（X Y Z，厘米）</label><input id="terrain-origin" type="text" value="0 0 0">
+    <label for="terrain-cell">采样间距（厘米）</label><input id="terrain-cell" type="number" min="25" max="1000" step="any" value="100">
+    <div class="pair"><button id="terrain-export">导出底图</button><button id="terrain-import" class="primary">导入并预览</button></div>
   </dialog>
 </body>
 </html>

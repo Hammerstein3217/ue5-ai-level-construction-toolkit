@@ -13,12 +13,14 @@
 #include "LandscapeEditLayer.h"
 #include "LandscapeHeightfieldCollisionComponent.h"
 #include "Misc/PackageName.h"
+#include "Misc/SecureHash.h"
 
 namespace
 {
 constexpr int32 QuadsPerComponent = 63;
 constexpr double VerticalScale = 128.0;
 const FName TerrainLayer(TEXT("ALCT_Terrain"));
+const FName ManualLayer(TEXT("ALCT_Manual"));
 const FName TerrainTag(TEXT("alct:base:terrain"));
 const FName RoadSpline(TEXT("ALCT_RoadCenterline"));
 
@@ -30,16 +32,16 @@ bool IsSandbox(const UWorld* World)
 
 bool IsValidGrid(FIntPoint Quads, double CellCm, const TArray<int32>& Samples)
 {
-    return Quads.X >= 63 && Quads.X <= 252 && Quads.X % QuadsPerComponent == 0 &&
-        Quads.Y >= 63 && Quads.Y <= 252 && Quads.Y % QuadsPerComponent == 0 &&
-        FMath::IsFinite(CellCm) && CellCm >= 100 && CellCm <= 1000 &&
+    return Quads.X >= 63 && Quads.X <= 504 && Quads.X % QuadsPerComponent == 0 &&
+        Quads.Y >= 63 && Quads.Y <= 504 && Quads.Y % QuadsPerComponent == 0 &&
+        FMath::IsFinite(CellCm) && CellCm >= 25 && CellCm <= 1000 &&
         Samples.Num() == (Quads.X + 1) * (Quads.Y + 1) &&
         !Samples.ContainsByPredicate([](int32 Value) { return Value < 0 || Value > 65535; });
 }
 
 bool ReadGrid(ALandscape* Terrain, FIntPoint Quads, const FVector& Origin, double CellCm,
     const TArray<int32>& Samples, FGuid& LayerGuid, TArray<uint16>& Source,
-    TArray<uint16>& Combined, FString& Error)
+    TArray<uint16>& Combined, FString& Error, TArray<uint16>* Manual = nullptr)
 {
     if (!Terrain || !Terrain->ActorHasTag(TerrainTag) || Terrain->GetWorld()->IsPartitionedWorld() ||
         !IsValidGrid(Quads, CellCm, Samples) ||
@@ -55,7 +57,7 @@ bool ReadGrid(ALandscape* Terrain, FIntPoint Quads, const FVector& Origin, doubl
     FIntRect Extent;
     const TArray<const ULandscapeEditLayerBase*> Layers = Terrain->GetEditLayersConst();
     if (!Info || !Info->GetLandscapeExtent(Extent) || Extent.Min != FIntPoint::ZeroValue ||
-        Extent.Max != Quads || Layers.Num() != 1 || Layers[0]->GetName() != TerrainLayer ||
+        Extent.Max != Quads || Layers.Num() != (Manual ? 2 : 1) || Layers[0]->GetName() != TerrainLayer ||
         !Layers[0]->GetGuid().IsValid())
     {
         Error = TEXT("Expected one ALCT-owned edit layer and the planned landscape extent.");
@@ -69,6 +71,70 @@ bool ReadGrid(ALandscape* Terrain, FIntPoint Quads, const FVector& Origin, doubl
     FLandscapeEditDataInterface Final(Info, FGuid(), false);
     Layer.GetHeightDataFast(0, 0, Quads.X, Quads.Y, Source.GetData(), Quads.X + 1);
     Final.GetHeightDataFast(0, 0, Quads.X, Quads.Y, Combined.GetData(), Quads.X + 1);
+    if (Manual)
+    {
+        if (Layers[1]->GetName() != ManualLayer || !Layers[1]->GetGuid().IsValid())
+        {
+            Error = TEXT("Expected ALCT_Manual above the generated Landscape layer.");
+            return false;
+        }
+        for (int32 Index = 0; Index < Layers.Num(); ++Index)
+        {
+            const auto* EditLayer = Layers[Index];
+            if (EditLayer->GetClass() != ULandscapeEditLayer::StaticClass() || !EditLayer->IsVisible() ||
+                EditLayer->GetAlphaForTargetType(ELandscapeToolTargetType::Heightmap) != 1.0f ||
+                !Terrain->GetBrushesForLayer(Index).IsEmpty())
+            {
+                Error = TEXT("The managed Landscape needs two visible sculpt layers at full height opacity without blueprint brushes.");
+                return false;
+            }
+        }
+        Manual->SetNumZeroed(Samples.Num());
+        FLandscapeEditDataInterface HandEdits(Info, Layers[1]->GetGuid(), false);
+        HandEdits.GetHeightDataFast(0, 0, Quads.X, Quads.Y, Manual->GetData(), Quads.X + 1);
+    }
+    return true;
+}
+
+bool LayeredSamples(ALandscape* Terrain, FIntPoint Quads, const FVector& Origin, double CellCm,
+    const TArray<int32>& Expected, const TArray<int32>& Proposed, FGuid& LayerGuid,
+    TArray<uint16>& Source, TArray<int32>& Final, FALCTTerrainResult& Result)
+{
+    TArray<uint16> Combined;
+    TArray<uint16> Manual;
+    if (!IsValidGrid(Quads, CellCm, Proposed) ||
+        !ReadGrid(Terrain, Quads, Origin, CellCm, Expected, LayerGuid, Source, Combined, Result.Error, &Manual))
+    {
+        if (Result.Error.IsEmpty())
+        {
+            Result.Error = TEXT("The proposed 16-bit height grid does not match the Landscape.");
+        }
+        return false;
+    }
+    Final.SetNumUninitialized(Expected.Num());
+    for (int32 Index = 0; Index < Final.Num(); ++Index)
+    {
+        const int32 Offset = int32(Manual[Index]) - 32768;
+        const int32 Before = int32(Source[Index]) + Offset;
+        const int32 After = Proposed[Index] + Offset;
+        if (Source[Index] != Expected[Index] || FMath::Clamp(Before, 0, 65535) != Combined[Index])
+        {
+            Result.Error = FString::Printf(TEXT("Landscape sample %d differs from its owned source or composed edit layers. Save the sculpt layer before rebuilding."), Index);
+            return false;
+        }
+        const bool bChanged = Proposed[Index] != Expected[Index];
+        if (bChanged && (After < 0 || After > 65535))
+        {
+            Result.Error = TEXT("The generated change plus manual sculpting exceeds the 16-bit height range.");
+            return false;
+        }
+        Final[Index] = FMath::Clamp(After, 0, 65535);
+        Result.ManualVertices += Offset != 0;
+        Result.OverlapVertices += bChanged && Offset != 0;
+    }
+    uint8 Hash[20];
+    FSHA1::HashBuffer(Manual.GetData(), Manual.Num() * sizeof(uint16), Hash);
+    Result.ManualSha1 = BytesToHex(Hash, UE_ARRAY_COUNT(Hash));
     return true;
 }
 
@@ -189,28 +255,30 @@ ALandscape* UALCTTerrain::CreateTerrain(FIntPoint Quads, FVector Origin, double 
     return Terrain;
 }
 
-FALCTTerrainResult UALCTTerrain::UpdateTerrain(ALandscape* Terrain, FIntPoint Quads,
-    FVector Origin, double CellCm, const TArray<int32>& Samples)
+ALandscape* UALCTTerrain::CreateLayeredTerrain(FIntPoint Quads, FVector Origin, double CellCm,
+    const TArray<int32>& Samples, UMaterialInterface* Material)
 {
-    FALCTTerrainResult Result;
-    FGuid LayerGuid;
-    TArray<uint16> Source;
-    TArray<uint16> Combined;
-    if (!Terrain || !IsSandbox(Terrain->GetWorld()))
+    ALandscape* Terrain = CreateTerrain(Quads, Origin, CellCm, Samples, Material);
+    if (!Terrain)
     {
-        Result.Error = TEXT("Landscape writes require an isolated temporary editor world.");
-        return Result;
+        return nullptr;
     }
-    if (!ReadGrid(Terrain, Quads, Origin, CellCm, Samples, LayerGuid, Source, Combined, Result.Error))
+    const int32 Index = Terrain->CreateLayer(ManualLayer);
+    if (Index != 1)
     {
-        return Result;
+        return nullptr;
     }
-    if (Source != Combined)
-    {
-        Result.Error = TEXT("Stored landscape source and combined heights differ.");
-        return Result;
-    }
+    Terrain->GetEditLayer(0)->SetLocked(true, true);
+    Terrain->SetSelectedEditLayerIndex(Index);
+    return Terrain;
+}
 
+namespace
+{
+void WriteRegions(ALandscape* Terrain, FIntPoint Quads, double CellCm, const FGuid& LayerGuid,
+    const TArray<uint16>& Source, const TArray<int32>& Samples, const TArray<int32>& Combined,
+    FALCTTerrainResult& Result)
+{
     const int32 Stride = Quads.X + 1;
     TMap<FIntPoint, FIntRect> Regions;
     for (int32 Y = 0; Y <= Quads.Y; ++Y)
@@ -259,10 +327,10 @@ FALCTTerrainResult UALCTTerrain::UpdateTerrain(ALandscape* Terrain, FIntPoint Qu
     TSet<UTexture2D*> Textures;
     for (ULandscapeComponent* Component : Affected)
     {
-        if (!UpdateFinalComponent(Component, Quads, CellCm, Samples, Textures))
+        if (!UpdateFinalComponent(Component, Quads, CellCm, Combined, Textures))
         {
             Result.Error = TEXT("Could not regenerate the owned Landscape heightmap tile.");
-            return Result;
+            return;
         }
     }
     for (UTexture2D* Texture : Textures)
@@ -277,11 +345,87 @@ FALCTTerrainResult UALCTTerrain::UpdateTerrain(ALandscape* Terrain, FIntPoint Qu
         if (!Collision)
         {
             Result.Error = TEXT("Could not regenerate the Landscape collision component.");
-            return Result;
+            return;
         }
         Collision->RecreateCollision();
         Component->MarkRenderStateDirty();
         ++Result.UpdatedComponents;
+    }
+}
+}
+
+FALCTTerrainResult UALCTTerrain::UpdateTerrain(ALandscape* Terrain, FIntPoint Quads,
+    FVector Origin, double CellCm, const TArray<int32>& Samples)
+{
+    FALCTTerrainResult Result;
+    FGuid LayerGuid;
+    TArray<uint16> Source;
+    TArray<uint16> Combined;
+    if (!Terrain || !IsSandbox(Terrain->GetWorld()))
+    {
+        Result.Error = TEXT("Landscape writes require an isolated temporary editor world.");
+    }
+    else if (ReadGrid(Terrain, Quads, Origin, CellCm, Samples, LayerGuid, Source, Combined, Result.Error))
+    {
+        if (Source != Combined)
+        {
+            Result.Error = TEXT("Stored landscape source and combined heights differ.");
+        }
+        else
+        {
+            WriteRegions(Terrain, Quads, CellCm, LayerGuid, Source, Samples, Samples, Result);
+        }
+    }
+    return Result;
+}
+
+FALCTTerrainResult UALCTTerrain::UpdateLayeredTerrain(ALandscape* Terrain, FIntPoint Quads,
+    FVector Origin, double CellCm, const TArray<int32>& Expected, const TArray<int32>& Proposed)
+{
+    FALCTTerrainResult Result;
+    FGuid LayerGuid;
+    TArray<uint16> Source;
+    TArray<int32> Final;
+    if (!Terrain || !IsSandbox(Terrain->GetWorld()))
+    {
+        Result.Error = TEXT("Landscape writes require an isolated temporary editor world.");
+    }
+    else if (LayeredSamples(Terrain, Quads, Origin, CellCm, Expected, Proposed, LayerGuid, Source, Final, Result))
+    {
+        WriteRegions(Terrain, Quads, CellCm, LayerGuid, Source, Proposed, Final, Result);
+    }
+    return Result;
+}
+
+FALCTTerrainResult UALCTTerrain::InspectLayeredTerrain(ALandscape* Terrain, FIntPoint Quads,
+    FVector Origin, double CellCm, const TArray<int32>& Expected, const TArray<int32>& Proposed,
+    const TArray<FIntPoint>& CollisionPoints)
+{
+    FALCTTerrainResult Result;
+    FGuid LayerGuid;
+    TArray<uint16> Source;
+    TArray<int32> Final;
+    if (!LayeredSamples(Terrain, Quads, Origin, CellCm, Expected, Proposed, LayerGuid, Source, Final, Result))
+    {
+        return Result;
+    }
+    for (const FIntPoint& XY : CollisionPoints)
+    {
+        if (XY.X < 0 || XY.Y < 0 || XY.X > Quads.X || XY.Y > Quads.Y)
+        {
+            Result.Error = TEXT("Collision sample lies outside the Landscape.");
+            return Result;
+        }
+        const FVector Point = Origin + FVector(XY.X * CellCm, XY.Y * CellCm,
+            Final[XY.Y * (Quads.X + 1) + XY.X] - 32768);
+        const TOptional<float> Height = Terrain->GetHeightAtLocation(Point);
+        if (!Height.IsSet() || FMath::Abs(Point.Z - Height.GetValue()) > 1.1)
+        {
+            Result.Error = FString::Printf(TEXT("Landscape collision differs at %s."), *Point.ToString());
+            return Result;
+        }
+        Result.MaxCollisionErrorCm = FMath::Max(Result.MaxCollisionErrorCm, FMath::Abs(Point.Z - Height.GetValue()));
+        ++Result.CollisionSamples;
     }
     return Result;
 }

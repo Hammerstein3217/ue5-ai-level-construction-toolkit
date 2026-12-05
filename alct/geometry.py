@@ -29,7 +29,8 @@ OPS = {
     "object.delete": ({"target"}, set()),
     "mesh.move_vertices": ({"target", "shape_sha256", "indices", "delta_cm"}, set()),
     "mesh.split_face": ({"target", "shape_sha256", "index"}, set()),
-    "terrain.create": ({"origin_cm", "quads", "cell_cm", "base_cm"}, {"material_path"}),
+    "terrain.create": ({"origin_cm", "quads", "cell_cm", "base_cm"}, {"material_path", "heightmap_r16"}),
+    "terrain.replace_base": ({"heightmap_r16"}, set()),
     "terrain.patch": ({"mode", "bounds", "value_cm"}, {"falloff_cells"}),
 }
 
@@ -355,14 +356,34 @@ class GeometryDocument:
                   "client_preflight_ms": round(1000 * (perf_counter() - started))}
         if "heightfield" in content or "heightfield" in prior_content:
             result["heightfield_changed"] = content.get("heightfield") != prior_content.get("heightfield")
+        rebase = None
+        current_hash = self.workspace.package_hash()
+        prior_heightfield = prior_content.get("heightfield", {})
+        proposed_heightfield = content.get("heightfield")
+        if shared_revision and current_hash and "heightmap_r16" in prior_heightfield and (
+            current_hash != state["package_sha256"] or prior_heightfield != proposed_heightfield
+        ) and not self.workspace.journal.is_file():
+            terrain_edits = self.workspace.inspect_heightfield(state, previous, proposed_heightfield, current_hash)
+            result["terrain_edits"] = terrain_edits
+            if current_hash != state["package_sha256"]:
+                rebase = {"base_sha256": current_hash}
         if preview:
-            if not self.workspace.journal.is_file():
+            if not rebase and not self.workspace.journal.is_file():
                 self.workspace.assert_current(state)
             return {**result, "preview": True}
 
+        if result.get("terrain_edits", {}).get("overlap_vertices"):
+            fail("The change overlaps manual sculpting. Run the preview and refine the affected bounds.",
+                 "TERRAIN_MANUAL_OVERLAP")
+
         entry = {**result, "request_sha256": signature, "content": content, "cursor": cursor,
                  "source_revisions": source_revisions, "result": result}
-        return self.workspace.commit(self.document, entry, plan, previous, state, batch, navigate)
+        pending = read_path(self.workspace.journal) if self.workspace.journal.is_file() else None
+        if pending and "base_sha256" in pending:
+            rebase = {"base_sha256": pending["base_sha256"]}
+        if "terrain_edits" in result:
+            batch = {**batch, "terrain_edits": result["terrain_edits"]}
+        return self.workspace.commit(self.document, entry, plan, previous, state, batch, navigate, rebase=rebase)
 
 
 def ray_points(values):

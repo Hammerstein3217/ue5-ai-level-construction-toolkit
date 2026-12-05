@@ -533,9 +533,21 @@ def inspect_paper_changes(editor, job):
             overrides[ident] = {"location_cm": [round(value, 5) for value in as_list(loc)],
                                 "yaw_deg": rot.yaw, "pitch_deg": rot.pitch, "roll_deg": rot.roll,
                                 "parent_uuid": parent_id}
+    report = {"overrides": overrides, "duplicates": sorted(duplicates, key=lambda row: row["name"]),
+              "external_actors": external}
+    if "terrain_proposed" in job:
+        report["terrain_edits"] = inspect_heightfield_changes(world, plan, job["terrain_proposed"])
     require(file_hash(source) == job["base_sha256"], "STALE_STATE", str(source))
-    return {"overrides": overrides, "duplicates": sorted(duplicates, key=lambda row: row["name"]),
-            "external_actors": external}
+    return report
+
+
+def inspect_heightfield_changes(world, plan, proposed):
+    from alct.heightfield import changed_region
+    from heightfield import TAG_HEIGHTFIELD, inspect_layered, layer_report
+
+    _, support, _ = discover(world, plan["plan_id"])
+    old = plan["heightfield"]
+    return {**layer_report(inspect_layered(old, proposed, support.get(TAG_HEIGHTFIELD))), **changed_region(old, proposed)}
 
 
 def preserve_ue_copies(world, owner, duplicates):
@@ -797,6 +809,20 @@ def dispatch(job):
         return inspect_world(load_level(editor, job["map"]), job)
     if action == "inspect_paper_changes":
         return inspect_paper_changes(editor, job)
+    if action == "inspect_heightfield_changes":
+        path = editor.level_file(job["map"])
+        require(path.is_file() and file_hash(path) == job["base_sha256"], "STALE_STATE", str(path))
+        world = load_level(editor, job["map"])
+        members = job["workspace"]
+        check_workspace(world, members, job["map"] != GEOMETRY_MAP)
+        plan = validate_plan(job["plan"])
+        if job["map"] == GEOMETRY_MAP:
+            check_world(world, plan, workspace=True)
+            for other in job.get("other_plans", ()):
+                check_world(world, validate_plan(other), workspace=True)
+        report = inspect_heightfield_changes(world, plan, job["terrain_proposed"])
+        require(file_hash(path) == job["base_sha256"], "STALE_STATE", str(path))
+        return report
     if action == "paper_metrics":
         pawn_path = job["pawn_path"]
         require(pawn_path.startswith(("/Game/", "/Script/")), "INVALID_ASSET", "Expected a project pawn class.")

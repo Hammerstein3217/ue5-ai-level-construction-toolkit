@@ -100,20 +100,22 @@
       "type": "object", "required": ["origin_cm", "quads", "cell_cm", "base_cm"],
       "properties": {
         "origin_cm": {"$ref": "#/$defs/position"},
-        "quads": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"enum": [63, 126, 189, 252]}},
-        "cell_cm": {"type": "number", "minimum": 100, "maximum": 1000},
+        "quads": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 63, "maximum": 504, "multipleOf": 63}},
+        "cell_cm": {"type": "number", "minimum": 25, "maximum": 1000},
         "base_cm": {"type": "integer", "minimum": -32768, "maximum": 32767},
+        "heightmap_r16": {"$ref": "#/$defs/r16"},
         "material_path": {"$ref": "#/$defs/asset"}
       }
     },
+    "r16": {"type": "string", "minLength": 10924, "maxLength": 680068, "contentEncoding": "base64", "contentMediaType": "application/octet-stream"},
     "terrain_patch": {
       "type": "object", "required": ["mode", "bounds", "value_cm"],
       "properties": {
         "mode": {"enum": ["raise", "flatten"]},
         "bounds": {"type": "array", "minItems": 4, "maxItems": 4,
-                   "items": {"type": "integer", "minimum": 0, "maximum": 252}},
+                   "items": {"type": "integer", "minimum": 0, "maximum": 504}},
         "value_cm": {"type": "integer", "minimum": -32768, "maximum": 32767},
-        "falloff_cells": {"type": "integer", "minimum": 0, "maximum": 252}
+        "falloff_cells": {"type": "integer", "minimum": 0, "maximum": 504}
       }
     },
     "heightfield": {
@@ -174,7 +176,9 @@
           }
         },
         {"$ref": "#/$defs/terrain_grid", "properties": {"op": {"const": "terrain.create"}}},
-        {"$ref": "#/$defs/terrain_patch", "properties": {"op": {"const": "terrain.patch"}}}
+        {"$ref": "#/$defs/terrain_patch", "properties": {"op": {"const": "terrain.patch"}}},
+        {"required": ["heightmap_r16"], "properties": {"op": {"const": "terrain.replace_base"},
+          "heightmap_r16": {"$ref": "#/$defs/r16"}}}
       ]
     }
   }

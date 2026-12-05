@@ -40,6 +40,28 @@ class GeometryWorkspace:
                                          if name != plan["plan_id"]):
             raise BlockoutError("UNSUPPORTED_CAPABILITY", "The shared level supports one ALCT Landscape.")
 
+    def inspect_heightfield(self, state, previous, proposed, current_hash):
+        others = []
+        if self.map == GEOMETRY_MAP and current_hash != state["package_sha256"]:
+            from .geometry import compiled
+
+            for name, row in state["documents"].items():
+                if name == previous["plan_id"]:
+                    continue
+                document = name.removeprefix("geo_")
+                revision = row["revision"]
+                snapshot = read_path(self.index.parent / document / f"revision_{revision:03d}.json")
+                plan = compiled(document, revision, snapshot["content"])
+                if digest(plan) != row["plan_sha256"]:
+                    raise BlockoutError("STALE_STATE", f"The source revision for {document} differs from the shared map index.")
+                others.append(plan)
+        return self.editor.run(
+            "inspect_heightfield_changes", native_plugin=True, map=self.map, plan=previous,
+            terrain_proposed=proposed, base_sha256=current_hash,
+            workspace={name: row["plan_sha256"] for name, row in state["documents"].items()},
+            other_plans=others,
+        )
+
     def recover_completed(self):
         if self.journal.is_file():
             pending = read_path(self.journal)
@@ -125,7 +147,8 @@ class GeometryWorkspace:
                 started = perf_counter()
                 write_result = self.editor.run(
                     "apply", native_plugin=native, plan=plan, previous=undo_plan, base_sha256=before,
-                    workspace=members, **target, **({"reconcile": rebase["inspection"]} if rebase else {}),
+                    workspace=members, **target,
+                    **({"reconcile": rebase["inspection"]} if rebase and "inspection" in rebase else {}),
                 )
                 pending["written_sha256"] = write_result.pop("package_sha256")
                 pending["write_report"] = write_result
@@ -138,6 +161,10 @@ class GeometryWorkspace:
             started = perf_counter()
             members[owner] = digest(plan)
             verification = self.editor.run("verify", native_plugin=native, plan=plan, workspace=members, **target)
+            accepted = verification.get("heightfield", {}).get("manual_sha1")
+            if expected := pending["batch"].get("terrain_edits", {}).get("manual_sha1"):
+                if accepted != expected:
+                    raise BlockoutError("TERRAIN_MANUAL_LAYER_CHANGED", "Saved UE manual height samples differ from preview.")
             if self.package_hash() != sha:
                 raise BlockoutError("EXTERNAL_EDIT", "The shared map changed during verification.")
             timings["reload_and_verify"] = round(1000 * (perf_counter() - started))
