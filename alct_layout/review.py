@@ -4,7 +4,9 @@ from itertools import pairwise
 import math
 
 from alct.blockout import digest
-from .model import compile_layout, geometry, inside, inverse
+from alct.geometry import stable_id
+from alct.quality import evaluate_checks
+from .model import compile_layout, component_alias, geometry, inside, inverse
 
 
 WEIGHTS = {"scale": 25, "clearance": 25, "openness": 15, "structure": 20, "flow": 15}
@@ -48,14 +50,45 @@ def contains(point, component):
     return True
 
 
-def supported(point, floors, step):
+def supported(point, floors, step, terrain=None, exact=False):
     for floor in floors:
+        if exact and floor["kind"] in {"extrusion", "box", "stairs"}:
+            if not floor["z"][0]-step <= point[2] <= floor["z"][1]+step:
+                continue
+            lx, ly, lz = inverse(point, floor["basis"], floor["position"])
+            lo, hi = floor["bounds"]
+            if floor["kind"] == "stairs":
+                if lo[0]-.02 <= lx <= hi[0]+.02 and lo[1]-.02 <= ly <= hi[1]+.02:
+                    count = floor["shape"]["steps"]
+                    progress = (lx-lo[0])/(hi[0]-lo[0])
+                    tread = max(1, min(count, math.floor(progress*count)+1))*hi[2]/count
+                    if abs(lz-tread) <= step:
+                        return True
+                continue
+            normal = floor["basis"][2][2]
+            if normal < .10:
+                continue
+            dz = (hi[2]-lz)/normal
+            if abs(dz) > step:
+                continue
+            x = lx + dz*floor["basis"][0][2]
+            y = ly + dz*floor["basis"][1][2]
+            if floor["kind"] == "box":
+                if lo[0]-.02 <= x <= hi[0]+.02 and lo[1]-.02 <= y <= hi[1]+.02:
+                    return True
+                continue
+            shape = floor["shape"]
+            probes = [(x,y),(x-.02,y),(x+.02,y),(x,y-.02),(x,y+.02)]
+            if any(polygon_contains(p,shape["outline_cm"]) and not any(polygon_contains(p,h) for h in shape.get("holes_cm",[]))
+                   for p in probes):
+                return True
+            continue
         if floor["role"] in {"stairs", "ramp"}:
             if floor["z"][0] - step <= point[2] <= floor["z"][1] + step and polygon_contains(point, floor["polygon"]):
                 return True
         elif abs(floor["z"][1] - point[2]) <= step and polygon_contains(point, floor["polygon"]):
             return True
-    return False
+    return terrain is not None and abs(terrain - point[2]) <= step
 
 
 def unframed_percentage(region, features, width, depth, min_width):
@@ -80,6 +113,9 @@ def unframed_percentage(region, features, width, depth, min_width):
 def check(layout, reference_metrics=None, profile=None):
     content, plan = compile_layout(layout)
     parts = geometry(layout, plan)
+    from .graybox import ground_sampler
+    terrain_at = ground_sampler(content.get("heightfield"))
+    exact_ground = bool(layout.get("heightfield") or layout.get("building_access"))
     metric = layout["metrics"]
     min_width = metric["capsule_diameter_cm"] + metric.get("width_margin_cm", 40)
     min_height = metric["capsule_height_cm"] + metric.get("height_margin_cm", 20)
@@ -101,6 +137,16 @@ def check(layout, reference_metrics=None, profile=None):
 
     floors = [p for p in parts if p["role"] in {"floor", "stairs", "ramp"} and p["kind"] != "anchor"]
     blockers = [p for p in parts if p["role"] not in {"floor", "socket", "ramp", "stairs"} and p["kind"] != "anchor"]
+    def footprint_bounds(rows):
+        result = []
+        for part in rows:
+            if part["polygon"]:
+                xs, ys = zip(*part["polygon"])
+                result.append((part, min(xs), min(ys), max(xs), max(ys)))
+        return result
+
+    solid_bounds = footprint_bounds(blockers)
+    support_bounds = footprint_bounds(floors)
     for structure in layout["structures"]:
         attached = [p for p in parts if p["structure"] == structure["id"] and p["kind"] != "anchor"]
         if not attached and structure["role"] != "socket":
@@ -172,14 +218,23 @@ def check(layout, reference_metrics=None, profile=None):
             samples = max(1, min(180, math.ceil(span/42)))
             broad = [min(a[0], b[0])-width, min(a[1], b[1])-width,
                      max(a[0], b[0])+width, max(a[1], b[1])+width]
-            nearby = [p for p in blockers if p["polygon"] and all(
-                min(x) <= broad[i+2] and max(x) >= broad[i]
-                for i, x in enumerate(zip(*p["polygon"])))]
+            left,bottom,right,top = broad
+            low,high = sorted((a[2],b[2]))
+            nearby = [p for p,x0,y0,x1,y1 in solid_bounds
+                      if x0<=right and x1>=left and y0<=top and y1>=bottom
+                      and p["z"][0]<high+headroom and p["z"][1]>low]
+            local_floors = [p for p,x0,y0,x1,y1 in support_bounds
+                            if x0<=right and x1>=left and y0<=top and y1>=bottom
+                            and p["z"][0]-metric["step_cm"]<=high and p["z"][1]+metric["step_cm"]>=low]
             for i in range(samples+1):
                 p = interpolate(a, b, i/samples)
-                if missing_floor is None and not supported(p, floors, max(2, metric["step_cm"])):
+                terrain = terrain_at(p)
+                if missing_floor is None and not supported(p, local_floors, max(2, metric["step_cm"]), terrain, exact_ground):
                     missing_floor = [round(v, 1) for v in p]
                 if collision:
+                    continue
+                if terrain is not None and p[2]+metric["step_cm"] < terrain < p[2]+headroom:
+                    collision = {"point_cm": [round(v, 1) for v in p], "structure": "landscape", "component": "heightfield"}
                     continue
                 # Check the designed corridor, allowing for the review threshold on narrow links.
                 for offset in (-width/2 + 2, 0, width/2 - 2):
@@ -215,11 +270,14 @@ def check(layout, reference_metrics=None, profile=None):
         key = region["id"]
         x0, y0, x1, y1 = region["bounds_cm"]
         width, depth = x1-x0, y1-y0
-        area = width*depth / 10000
+        outline = region.get("outline_cm")
+        area = (abs(sum(a[0]*b[1]-a[1]*b[0] for a,b in zip(outline,outline[1:]+outline[:1])))/2
+                if outline else width*depth) / 10000
         elevation = region["floor_z_cm"]
         if min(width, depth) < min_width:
             report("scale", "REGION_NARROW", key, "区域短边小于角色舒适净宽。", min(width, depth), min_width)
-        if not any(f["region"] == key for f in floors):
+        implied_ground = region["type"] in {"entry", "outdoor", "transition"} and terrain_at(((x0+x1)/2, (y0+y1)/2)) is not None
+        if not implied_ground and not any(f["region"] == key for f in floors):
             report("structure", "REGION_WITHOUT_FLOOR", key, "区域缺少可落地的 ALCT 地面构件。", 0, 1)
         local = [p for p in blockers if p["region"] == key]
         architectural = [p for p in local if p["role"] in {"wall", "structure", "landmark"}]
@@ -286,6 +344,18 @@ def check(layout, reference_metrics=None, profile=None):
             report("flow", "TIME_TARGET", routes[0]["id"], "主线估时偏离目标。",
                    routes[0]["seconds"], target, "warning")
 
+    quality = None
+    if "quality_checks" in layout:
+        def resolve(reference):
+            return stable_id("paper_"+layout["id"], component_alias(*reference.split("/")))
+
+        quality = evaluate_checks(plan, layout["quality_checks"], resolve=resolve)
+        for row in quality["checks"]:
+            if not row["passed"]:
+                failed = [sample for sample in row["samples"] if not sample["passed"]]
+                report("structure", "QUALITY_CHECK_FAILED", row["id"], "实体接地、水平面或净空检查失败。",
+                       failed[0], row["kind"])
+
     scores = {key: max(0, weight - sum(8 if row["severity"] == "error" else 3 if row["severity"] == "warning" else 0
                                        for row in issues if row["category"] == key))
               for key, weight in WEIGHTS.items()}
@@ -295,4 +365,5 @@ def check(layout, reference_metrics=None, profile=None):
     return {"passed": score >= PASS_SCORE and all(row["severity"] != "error" for row in issues), "score": score,
             "threshold": PASS_SCORE, "scores": scores, "weights": WEIGHTS, "issues": issues, "routes": routes,
             "parts": display, "source_sha256": digest(layout), "object_count": len(content["objects"]),
+            **({"quality": quality} if quality else {}),
             "runtime": {"状态": "未验证", "说明": "纸面轮廓和净空使用几何抽样。引擎里的实际角色跑图须单独验证。"}}

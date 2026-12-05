@@ -13,10 +13,14 @@
     "assumptions": {"type": "array", "maxItems": 24, "items": {"$ref": "#/$defs/text"}},
     "target_seconds": {"type": "number", "minimum": 1, "maximum": 36000},
     "metrics": {"$ref": "#/$defs/metrics"},
-    "regions": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"$ref": "#/$defs/region"}},
-    "connections": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/connection"}},
-    "routes": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"$ref": "#/$defs/route"}},
-    "structures": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"$ref": "#/$defs/structure"}}
+    "regions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/region"}},
+    "connections": {"type": "array", "items": {"$ref": "#/$defs/connection"}},
+    "routes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/route"}},
+    "structures": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/structure"}},
+    "building_access": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/buildingAccess"}},
+    "heightfield": {"$ref": "#/$defs/heightfield"},
+    "ue_build_profile": {"enum": ["auto", "individual", "clustered"]},
+    "quality_checks": {"$ref": "quality-checks-1.0.json"}
   },
   "$defs": {
     "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$"},
@@ -46,6 +50,8 @@
         "type": {"enum": ["entry", "hub", "room", "transition", "landmark", "optional", "vertical", "outdoor"]},
         "bounds_cm": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"$ref": "#/$defs/coordinate"}},
         "floor_z_cm": {"$ref": "#/$defs/coordinate"},
+        "outline_cm": {"type": "array", "minItems": 3, "maxItems": 32,
+          "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}},
         "landmark": {"$ref": "#/$defs/text"}, "open_space_reason": {"$ref": "#/$defs/text"}
       }
     },
@@ -58,7 +64,7 @@
         "clearance_profile": {"enum": ["single_door", "double_door", "corridor", "stairs", "ramp"]},
         "width_cm": {"type": "number", "minimum": 1, "maximum": 30000},
         "height_cm": {"type": "number", "minimum": 1, "maximum": 30000},
-        "points_cm": {"type": "array", "minItems": 2, "maxItems": 48, "items": {"$ref": "#/$defs/position"}}
+        "points_cm": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/position"}}
       }
     },
     "route": {
@@ -66,9 +72,47 @@
       "required": ["id", "label", "intent", "connections", "dwell_seconds"],
       "properties": {
         "id": {"$ref": "#/$defs/id"}, "label": {"$ref": "#/$defs/text"}, "intent": {"$ref": "#/$defs/text"},
-        "connections": {"type": "array", "minItems": 1, "maxItems": 100,
+        "connections": {"type": "array", "minItems": 1,
           "items": {"type": "string", "pattern": "^-?[a-z][a-z0-9_]{0,23}$"}},
         "dwell_seconds": {"type": "number", "minimum": 0, "maximum": 36000}
+      }
+    },
+    "buildingAccess": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "label", "entry", "rooms", "levels"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "label": {"type": "string"}, "entry": {"$ref": "#/$defs/id"},
+        "rooms": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/id"}},
+        "levels": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/buildingLevel"}}
+      }
+    },
+    "buildingLevel": {
+      "type": "object", "additionalProperties": false,
+      "required": ["label", "z_cm", "regions", "structures"],
+      "properties": {
+        "label": {"type": "string"}, "z_cm": {"type": "number"},
+        "regions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/id"}},
+        "structures": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/id"}}
+      }
+    },
+    "heightfield": {
+      "type": "object", "additionalProperties": false,
+      "required": ["origin_cm", "quads", "cell_cm", "base_cm", "patches"],
+      "properties": {
+        "origin_cm": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+        "quads": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"enum": [63, 126, 189, 252]}},
+        "cell_cm": {"type": "number", "minimum": 100, "maximum": 1000},
+        "base_cm": {"type": "integer"}, "material_path": {"type": "string"},
+        "patches": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/heightfieldPatch"}}
+      }
+    },
+    "heightfieldPatch": {
+      "type": "object", "additionalProperties": false,
+      "required": ["bounds", "mode", "value_cm"],
+      "properties": {
+        "bounds": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "integer"}},
+        "mode": {"enum": ["raise", "flatten"]}, "value_cm": {"type": "integer"},
+        "falloff_cells": {"type": "integer", "minimum": 0}
       }
     },
     "structure": {
@@ -79,7 +123,7 @@
         "label": {"$ref": "#/$defs/text"}, "intent": {"$ref": "#/$defs/text"},
         "role": {"enum": ["floor", "wall", "roof", "structure", "furniture", "landmark", "socket", "ramp", "stairs"]},
         "location_cm": {"$ref": "#/$defs/position"}, "yaw_deg": {"$ref": "#/$defs/angle"},
-        "components": {"type": "array", "minItems": 1, "maxItems": 40, "items": {"$ref": "#/$defs/component"}}
+        "components": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/component"}}
       }
     },
     "component": {

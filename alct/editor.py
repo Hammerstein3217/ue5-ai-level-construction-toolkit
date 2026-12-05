@@ -266,4 +266,6 @@ class Editor:
             response["terrain_write"] = write_report.get("terrain_write")
         if "heightfield_write" in write_report:
             response["heightfield_write"] = write_report["heightfield_write"]
+        if "write_batches" in write_report:
+            response["write_batches"] = write_report["write_batches"]
         return response

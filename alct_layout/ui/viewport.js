@@ -12,13 +12,21 @@ const rgb = str => str.slice(1).match(/.{2}/g).map(s => parseInt(s,16)/255);
 const css = color => "rgb(" + color.map(x => Math.round(x*255)).join(",") + ")";
 const light = unit([-.4,-.54,.8]);
 
-function camera(view, width, height, points) {
+function extent(points, project) {
+  let low = Infinity, high = -Infinity;
+  for (const point of points) {
+    const value = project(point);
+    low = Math.min(low, value);
+    high = Math.max(high, value);
+  }
+  return [low, high];
+}
+
+function camera(view, width, height, points, plan=false) {
   const diagonal = Math.SQRT1_2;
-  const eye = [.5,-.5,diagonal], right = [diagonal,diagonal,0], up = cross(eye,right);
-  const extents = [right,up,eye].map(axis => {
-    const values = points.map(p => dot(axis,p));
-    return [Math.min(...values),Math.max(...values)];
-  });
+  const eye = plan ? [0,0,1] : [.5,-.5,diagonal];
+  const right = plan ? [1,0,0] : [diagonal,diagonal,0], up = cross(eye,right);
+  const extents = [right,up,eye].map(axis => extent(points, p => dot(axis,p)));
   const [mx,my,mz] = extents.map(([lo,hi]) => (lo+hi)/2);
   const [w,h,d] = extents.map(([lo,hi]) => hi-lo);
   const cm = Math.max(50/width,w/(width*.82),h/(height*.82)) / view.zoom;
@@ -192,7 +200,7 @@ class AlctViewport {
     const w=Math.round(width*pixel), h=Math.round(height*pixel);
     if (canvas.width!==w || canvas.height!==h) {canvas.width=w; canvas.height=h;}
     const regionMap = new Map(layout.regions.map(region=>[region.id,region]));
-    const bounds = this.instances.map(part=>({part,points:boundsPoints(part.bounds).map(p=>worldPoint(part,p))}));
+    const bounds = this.instances.filter(part=>!options.visibleStructures || options.visibleStructures.has(part.structure)).map(part=>({part,points:boundsPoints(part.bounds).map(p=>worldPoint(part,p))}));
     const fits = bounds.flatMap(entry=>entry.points);
     const shown = bounds.filter(({part,points})=>{
       if (options.shell) return true;
@@ -203,18 +211,15 @@ class AlctViewport {
       const wallWidth=Math.max(...xs)-Math.min(...xs);
       return wallDepth>Math.min(120,wallWidth/3) || Math.min(...ys)>regionMap.get(part.region).bounds_cm[1]+70;
     }).map(entry=>entry.part);
-    const cam = camera(view,width,height,fits);
+    const cam = camera(view,width,height,fits,options.plan);
     this.camera=cam;
     this.visible=shown;
-    const limits = [0,1].map(axis => {
-      const positions = fits.map(p=>p[axis]);
-      return [Math.min(...positions), Math.max(...positions)];
-    });
+    const limits = [0,1].map(axis => extent(fits, p => p[axis]));
     const span = Math.max(...limits.map(([lo,hi])=>hi-lo));
     const gridStep = Math.max(100,Math.ceil(span/5500)*100);
     const [[x0,x1],[y0,y1]]=limits.map(([lo,hi])=>
       [Math.floor(lo/gridStep)*gridStep-gridStep*3,Math.ceil(hi/gridStep)*gridStep+gridStep*3]);
-    const z = Math.min(...fits.map(p=>p[2]))-3;
+    const z = extent(fits, p => p[2])[0]-3;
     const grid=[];
     for(let x=x0;x<=x1;x+=gridStep) grid.push([x,y0,z],[x,y1,z]);
     for(let y=y0;y<=y1;y+=gridStep) grid.push([x0,y,z],[x1,y,z]);
@@ -232,6 +237,7 @@ class AlctViewport {
       gpu.draw(part,mesh.solid,color,1,false);
     }
     for (const {part,mesh,color} of entries) {
+      if (part.role === "terrain") continue;
       const edge=blend(color,rgb("#1e2929"),.52);
       gpu.draw(part,mesh.wire,edge,0,true,.00025);
     }
@@ -267,6 +273,7 @@ class AlctViewport {
     const cam=this.camera;
     let best=-Infinity, chosen=null;
     for(const part of this.visible || []) {
+      if (part.role === "terrain") continue;
       const projected=boundsPoints(part.bounds).map(p=>cam.project(worldPoint(part,p)));
       if(![0,1].every(i=>Math.min(...projected.map(p=>p[i]))-3<=point[i] &&
                           Math.max(...projected.map(p=>p[i]))+3>=point[i])) continue;

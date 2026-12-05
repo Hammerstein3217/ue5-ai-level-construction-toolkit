@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ALCT source geometry quality checks",
+  "type": "array",
+  "minItems": 1,
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["id", "kind", "subject", "points_cm"],
+    "properties": {
+      "id": {"type": "string", "pattern": "\\S"},
+      "kind": {"enum": ["contact", "level", "clearance"]},
+      "subject": {"type": "string", "pattern": "\\S"},
+      "support": {"type": "string", "pattern": "\\S"},
+      "elevation_cm": {"$ref": "#/$defs/coordinate"},
+      "tolerance_cm": {"type": "number", "minimum": 0.01, "maximum": 20},
+      "points_cm": {"type": "array", "minItems": 1}
+    },
+    "oneOf": [
+      {"properties":{"kind":{"const":"contact"},"points_cm":{"items":{"$ref":"#/$defs/xy"}}},
+       "required":["support"],"not":{"required":["elevation_cm"]}},
+      {"properties":{"kind":{"const":"level"},"points_cm":{"items":{"$ref":"#/$defs/xy"}}},
+       "required":["elevation_cm"],"not":{"required":["support"]}},
+      {"properties":{"kind":{"const":"clearance"},"points_cm":{"items":{"$ref":"#/$defs/xyz"}}},
+       "not":{"anyOf":[{"required":["support"]},{"required":["elevation_cm"]},{"required":["tolerance_cm"]}]}}
+    ]
+  },
+  "$defs": {
+    "coordinate": {"type": "number", "minimum": -100000, "maximum": 100000},
+    "xy": {"type":"array","minItems":2,"maxItems":2,"items":{"$ref":"#/$defs/coordinate"}},
+    "xyz": {"type":"array","minItems":3,"maxItems":3,"items":{"$ref":"#/$defs/coordinate"}}
+  }
+}

@@ -66,7 +66,7 @@ class GeometryWorkspace:
         self.backup.unlink(missing_ok=True)
 
     def restore(self, pending):
-        old = pending["before"]["package_sha256"]
+        old = pending.get("base_sha256", pending["before"]["package_sha256"])
         current = self.package_hash()
         if current == old:
             self.clean()
@@ -87,29 +87,33 @@ class GeometryWorkspace:
                     temporary.unlink(missing_ok=True)
             self.clean()
 
-    def commit(self, document, entry, plan, previous, state, batch, navigate, *, progress=lambda phase: None):
+    def commit(self, document, entry, plan, previous, state, batch, navigate, *, progress=lambda phase: None,
+               rebase=None):
         records = state["documents"]
         members = {name: info["plan_sha256"] for name, info in records.items()}
         owner = plan["plan_id"]
-        before = state["package_sha256"]
+        before = rebase["base_sha256"] if rebase else state["package_sha256"]
         pending = read_path(self.journal) if self.journal.is_file() else None
         if pending and (pending["document"], pending["request_sha256"], pending["before"]) != (
             document, entry["request_sha256"], state
         ):
             raise BlockoutError("PENDING_COMMIT", "Retry the unfinished geometry request before editing the shared map.")
         if not pending:
-            self.assert_current(state)
+            if self.package_hash() != before:
+                raise BlockoutError("EXTERNAL_EDIT", f"{self.map} changed or is missing. Inspect it before editing.")
             if before is not None:
                 shutil.copyfile(self.package, self.backup)
                 if file_hash(self.backup) != before:
                     raise BlockoutError("STALE_STATE", "The shared map changed while backing it up.")
             pending = {"document": document, "request_sha256": entry["request_sha256"], "before": state,
                        "batch": batch, "navigate": navigate}
+            if rebase:
+                pending["base_sha256"] = before
             write_json(self.journal, pending)
 
         actual = self.package_hash()
         retry = actual != before
-        if retry and (actual is None or actual != pending.get("written_sha256", actual)):
+        if retry and (actual is None or actual != pending.get("written_sha256")):
             raise BlockoutError("EXTERNAL_EDIT", "The shared map changed during an unfinished commit.")
         timings = {}
         undo_plan = previous if owner in records else None
@@ -121,7 +125,7 @@ class GeometryWorkspace:
                 started = perf_counter()
                 write_result = self.editor.run(
                     "apply", native_plugin=native, plan=plan, previous=undo_plan, base_sha256=before,
-                    workspace=members, **target,
+                    workspace=members, **target, **({"reconcile": rebase["inspection"]} if rebase else {}),
                 )
                 pending["written_sha256"] = write_result.pop("package_sha256")
                 pending["write_report"] = write_result
@@ -144,8 +148,8 @@ class GeometryWorkspace:
         progress("finalize")
         verification.update(package_sha256=sha, reused_revision=retry, timings_ms=timings,
                             changes=compact_changes(change_summary(undo_plan, plan)))
-        if "heightfield_write" in pending.get("write_report", {}):
-            verification["heightfield_write"] = pending["write_report"]["heightfield_write"]
+        write_report = pending.get("write_report", {})
+        verification.update({key: write_report[key] for key in ("heightfield_write", "write_batches") if key in write_report})
         entry = {**entry, "package_sha256": sha}
         entry["result"]["verification"] = verification
         entry["verification"] = verification

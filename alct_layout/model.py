@@ -6,8 +6,11 @@ import re
 
 from alct.blockout import BlockoutError, bounded, digest, fields, vector
 from alct.geometry import blank, compiled, stable_id
+from alct.quality import validate_checks
+from alct.transform import axes, inverse, transform
 
 from .design import CLEARANCE_USES
+from .graybox import building_contract, terrain_source
 
 ID = re.compile(r"[a-z][a-z0-9_]{0,23}")
 POSE = {"yaw_deg", "pitch_deg", "roll_deg"}
@@ -31,8 +34,8 @@ def identifier(value):
     return isinstance(value, str) and ID.fullmatch(value)
 
 
-def rows(values, maximum):
-    require(isinstance(values, list) and 1 <= len(values) <= maximum, f"列表需要 1–{maximum} 条记录。")
+def rows(values, *, allow_empty=False):
+    require(isinstance(values, list) and (values or allow_empty), "列表缺少必需记录或格式错误。")
     result = {}
     for row in values:
         require(isinstance(row, dict) and identifier(row.get("id")), "记录需要有效的稳定 ID。")
@@ -58,7 +61,8 @@ def component_alias(structure_id, component_id):
 
 def validate(layout):
     require(fields(layout, {"schema_version", "id", "title", "intent", "source", "metrics",
-                            "regions", "connections", "routes", "structures"}, {"assumptions", "target_seconds"}),
+                            "regions", "connections", "routes", "structures"},
+                   {"assumptions", "target_seconds", "building_access", "heightfield", "ue_build_profile", "quality_checks"}),
             "布局字段不完整或含未知字段。")
     require(layout["schema_version"] == "1.0" and identifier(layout["id"]), "布局需要 schema_version 1.0 和有效 ID。")
     require(all(text(layout[key], 4000) for key in ("title", "intent", "source")), "请填写标题、设计意图和资料来源。")
@@ -75,19 +79,22 @@ def validate(layout):
                         ("width_margin_cm", 0, 1000), ("height_margin_cm", 0, 1000)):
         require(bounded(metric.get(key, 0), lo, hi), f"角色参数 {key} 超出范围。")
     require(text(metric["source"]), "需要真实项目测量来源或明确标注的用户尺度。")
-    regions = rows(layout["regions"], 50)
+    regions = rows(layout["regions"])
     for key, region in regions.items():
         bounds = region.get("bounds_cm")
         require(fields(region, {"id", "label", "function", "type", "bounds_cm", "floor_z_cm"},
-                       {"landmark", "open_space_reason"}) and all(text(region[x], 240) for x in ("label", "function"))
+                       {"landmark", "open_space_reason", "outline_cm"}) and all(text(region[x], 240) for x in ("label", "function"))
                 and region["type"] in REGION_TYPES and vector(bounds, 4, -LIMIT, LIMIT)
                 and bounds[0] < bounds[2] and bounds[1] < bounds[3]
                 and bounded(region["floor_z_cm"], -LIMIT, LIMIT),
                 "区域需要有效功能、类型、矩形范围和地面标高。", key)
+        polygon = region.get("outline_cm")
+        require(polygon is None or isinstance(polygon, list) and 3<=len(polygon)<=32
+                and all(vector(p, 2, -LIMIT, LIMIT) and inside(p,bounds,.01) for p in polygon),
+                "空间轮廓须是边界内的实际平面多边形。", key)
         require(all(text(region[x], 500) for x in ("landmark", "open_space_reason") if x in region),
                 "地标和开放理由应为文本。", key)
-    connections = rows(layout["connections"], 100) if layout["connections"] else {}
-    require(isinstance(layout["connections"], list), "连接必须为数组。")
+    connections = rows(layout["connections"], allow_empty=True)
     for key, link in connections.items():
         require(fields(link, {"id", "from", "to", "kind", "width_cm", "height_cm", "points_cm"}, {"clearance_profile"})
                 and link["from"] in regions and link["to"] in regions and link["from"] != link["to"]
@@ -95,30 +102,39 @@ def validate(layout):
                 and link["kind"] in CONNECTION_TYPES and all(bounded(link[x], 1, 30000) for x in ("width_cm", "height_cm")),
                 "连接的区域引用、类型或净空无效。", key)
         points = link["points_cm"]
-        require(isinstance(points, list) and 2 <= len(points) <= 48
+        require(isinstance(points, list) and len(points) >= 2
                 and all(vector(p, 3, -LIMIT, LIMIT) for p in points) and all(a != b for a, b in zip(points, points[1:])),
-                "动线需要 2–48 个有效且不连续重复的 XYZ 路点。", key)
-    routes = rows(layout["routes"], 12)
+                "动线需要至少两个有效且不连续重复的 XYZ 路点。", key)
+    routes = rows(layout["routes"])
     for key, route in routes.items():
         require(fields(route, {"id", "label", "intent", "connections", "dwell_seconds"})
                 and text(route["label"], 120) and text(route["intent"])
-                and isinstance(route["connections"], list) and 0 < len(route["connections"]) <= 100
+                and isinstance(route["connections"], list) and route["connections"]
                 and all(isinstance(s, str) and s.removeprefix("-") in connections for s in route["connections"])
                 and bounded(route["dwell_seconds"], 0, 36000), "路线需要有效连接列表和停留时长。", key)
-    count = 0
-    for key, structure in rows(layout["structures"], 100).items():
+    for key, structure in rows(layout["structures"]).items():
         require(fields(structure, {"id", "region", "label", "intent", "role", "location_cm", "components"}, {"yaw_deg"})
                 and structure["region"] in regions and text(structure["label"], 120) and text(structure["intent"])
                 and structure["role"] in ROLES and pose(structure), "结构需要区域、角色、意图和位姿。", key)
-        for component_id, component in rows(structure["components"], 40).items():
+        for component_id, component in rows(structure["components"]).items():
             require(fields(component, {"id", "label", "location_cm", "shape"}, POSE | APPEARANCE | {"size_hint_cm"})
                     and text(component["label"], 160) and pose(component)
                     and isinstance(component["shape"], dict) and isinstance(component["shape"].get("kind"), str),
                     "组件需要名称、位姿及 ALCT 形状对象。", f"{key}/{component_id}")
             require("size_hint_cm" not in component or vector(component["size_hint_cm"], 3, 1, LIMIT),
                     "静态资产的预览尺寸无效。", f"{key}/{component_id}")
-            count += 1
-    require(count <= 220, "单份布局最多 220 个几何组件。")
+    building_contract(layout, regions, connections, require)
+    require(layout.get("ue_build_profile", "auto") in {"auto", "individual", "clustered"},
+            "UE 构建方式必须为 auto、individual 或 clustered。")
+    if "quality_checks" in layout:
+        refs = {f"{s['id']}/{c['id']}" for s in layout["structures"] for c in s["components"]}
+        if "heightfield" in layout:
+            refs.add("landscape")
+        for row in validate_checks(layout["quality_checks"]):
+            require(row["subject"] in refs and row.get("support", row["subject"]) in refs,
+                    "质量检查引用必须是 结构ID/构件ID 或 landscape。", row["id"])
+    if "heightfield" in layout:
+        terrain_source(layout["heightfield"])
     return regions, connections
 
 
@@ -138,6 +154,8 @@ def compile_layout(layout, revision=1):
             definitions[definition] = part["shape"]
             objects[name] = {"uuid": stable_id(document, name), "definition": definition, "parent": group,
                              **{k: part[k] for k in POSE | APPEARANCE | {"location_cm"} if k in part}}
+    if "heightfield" in layout:
+        content["heightfield"] = layout["heightfield"]
     return content, compiled(document, revision, content)
 
 
@@ -163,21 +181,6 @@ def bounds(shape, evaluated, part):
         points = evaluated["vertices_cm"]
     axes = list(zip(*points))
     return [[min(a) for a in axes], [max(a) for a in axes]]
-
-
-def axes(row):
-    y, p, r = (math.radians(row.get(key, 0)) for key in ("yaw_deg", "pitch_deg", "roll_deg"))
-    cy, sy, cp, sp, cr, sr = math.cos(y), math.sin(y), math.cos(p), math.sin(p), math.cos(r), math.sin(r)
-    return ((cp*cy, cp*sy, sp), (sr*sp*cy-cr*sy, sr*sp*sy+cr*cy, -sr*cp),
-            (-cr*sp*cy-sr*sy, sr*cy-cr*sp*sy, cr*cp))
-
-
-def transform(p, rotation, shift):
-    return [t + sum(v*a for v, a in zip(p, col)) for t, col in zip(shift, zip(*rotation))]
-
-
-def inverse(p, rotation, shift):
-    return [sum((v-t)*a for v, t, a in zip(p, shift, axis)) for axis in rotation]
 
 
 def hull(points):

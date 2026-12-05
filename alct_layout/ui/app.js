@@ -13,6 +13,7 @@ const svg = (tag, attrs) => {
   return node;
 };
 const defaultView = () => ({zoom: 1, pan: [0, 0]});
+const denseRoutes = layout => layout.connections.length >= 40;
 const state = {
   layout: null, review: null, choice: {}, view: defaultView(),
   route: null, tab: "inspect", file: null, approval: null, busy: false, lastResult: null, attempts: [],
@@ -76,12 +77,25 @@ function refreshActions() {
   for (const id of ["author", "save", "download", "open-json", "demo", "preview", "probe", "apply-metrics"]) {
     $(id).disabled = state.busy;
   }
+  $("open-draft").disabled = state.busy || !state.key;
+  $("load-draft").disabled = state.busy || !$("draft-select").value;
   $("revise").disabled = state.busy || !state.layout;
   $("open-build").disabled = state.busy || !state.review?.passed;
   $("build").disabled = state.busy || !state.approval || !$("target-confirm").checked;
   for (const id of ["target-mode", "target", "target-confirm"]) $(id).disabled = state.busy;
   $("build-close").disabled = state.building;
 }
+
+$("open-module").onclick = () => { if (state.layout && !state.busy) $("module-file").click(); };
+$("module-file").onchange = () => run(async () => {
+  const file = $("module-file").files[0];
+  if (!file || !state.layout) return;
+  const patch = JSON.parse(await file.text());
+  const result = await request("/api/building-patch", {layout: state.layout, patch});
+  await showLayout(result.layout, result.review);
+  $("module-file").value = "";
+  status("已合并楼栋变更，可查看分层或保存草案。");
+});
 
 function invalidateApproval() {
   state.approval = null;
@@ -98,6 +112,9 @@ async function showLayout(layout, review = null, keepView = false) {
     request("/api/scene", {layout}),
   ]);
   state.viewport.setScene(scene);
+  if (state.layout?.id !== layout.id) {
+    $("route-overlay").checked = !denseRoutes(layout);
+  }
   state.layout = layout;
   state.review = result;
   if (!keepView) {
@@ -105,7 +122,11 @@ async function showLayout(layout, review = null, keepView = false) {
     const first = layout.structures.find(s => s.role === "landmark") || layout.structures[0];
     state.choice = {region: first.region, structure: first.id, component: first.components[0].id};
     state.route = null;
+    state.buildingFocus = null;
+    state.levelFocus = null;
+    state.plan = false;
   }
+  renderBuildingFocus();
   invalidateApproval();
   render();
 }
@@ -123,14 +144,72 @@ function choose(region, structure = null, component = null) {
   render();
 }
 
+function renderBuildingFocus() {
+  const rows = state.layout?.building_access || [];
+  const building = rows.find(row=>row.id === state.buildingFocus);
+  const list = $("building-focus"), floors = $("level-focus");
+  list.replaceChildren(new Option("整张 R03 · 可进入建筑", ""), ...rows.map(row=>new Option(row.label,row.id)));
+  list.hidden = !rows.length;
+  list.value = building?.id || "";
+  floors.replaceChildren(new Option("整栋剖视", ""), ...(building?.levels || []).map((level,i)=>new Option(level.label, String(i))));
+  floors.hidden = !building;
+  floors.value = state.levelFocus ?? "";
+}
+$("building-focus").onchange = () => {
+  state.buildingFocus = $("building-focus").value;
+  state.levelFocus = null;
+  state.plan = false;
+  $("floor-plan").hidden = true;
+  state.view = defaultView();
+  const b = (state.layout.building_access || []).find(row=>row.id === state.buildingFocus);
+  if (b) state.choice = {region:b.levels[0].regions[0]};
+  renderBuildingFocus();
+  render();
+};
+$("level-focus").onchange = () => {
+  state.levelFocus = $("level-focus").value || null;
+  $("floor-plan").hidden = state.levelFocus === null;
+  state.view = defaultView();
+  const b = (state.layout.building_access || []).find(row=>row.id === state.buildingFocus);
+  if (b && state.levelFocus !== null) state.choice = {region:b.levels[Number(state.levelFocus)].regions[0]};
+  render();
+};
+
+$("floor-plan").onclick = () => {
+  state.plan = !state.plan;
+  $("floor-plan").textContent = state.plan ? "斜俯视" : "楼层平面";
+  state.view = defaultView();
+  renderMap();
+};
+
 function renderMap() {
   if (!state.layout) return;
   const overlay = $("map-labels");
   const map = $("map");
   const v = state.view;
   const paletteByRegion = new Map(state.layout.regions.map((r,i) => [r.id, palette[i % palette.length]]));
+  const building = (state.layout.building_access || []).find(row=>row.id === state.buildingFocus);
+  const levels = building ? (state.levelFocus === null ? building.levels : [building.levels[Number(state.levelFocus)]]) : null;
+  const visibleStructures = levels && new Set(levels.flatMap(level=>level.structures));
+  const visibleRegions = levels && new Set(levels.flatMap(level=>level.regions));
+  const entries = new Map((state.layout.building_access || []).map((b,i)=>{
+    const link=state.layout.connections.find(link=>link.id === b.entry);
+    return [link.to, {id:b.id,title:b.label,number:String(i+1).padStart(2,"0"),point:link.points_cm.at(-1)}];
+  }));
+  const interiorRegions = new Set((state.layout.building_access || []).flatMap(b=>b.levels.flatMap(level=>level.regions)));
+  if (building && Number(state.levelFocus)>0) {
+    const below = building.levels[Number(state.levelFocus)-1];
+    for (const id of below.structures) {
+      if (state.layout.structures.some(group=>group.id===id && group.role==="stairs")) visibleStructures.add(id);
+    }
+  }
+  $("floor-plan").hidden = !building || state.levelFocus === null;
+  document.querySelector(".view-caption").textContent = state.plan && visibleRegions && state.levelFocus!==null
+    ? "楼层平面 · 正交俯视" : "45° 斜俯视 · 固定视角";
   const camera = state.viewport.render(state.layout, v, {
-    shell: $("shell").checked,
+    shell: !building && $("shell").checked,
+    visibleStructures,
+    plan: Boolean(building && state.levelFocus !== null && state.plan),
     color(part) {
       const selected = part.structure === state.choice.structure &&
         (!state.choice.component || part.component === state.choice.component);
@@ -143,37 +222,50 @@ function renderMap() {
   });
   if (!camera) return;
   overlay.setAttribute("viewBox", "0 0 "+camera.width+" "+camera.height);
+  const routeOverlay = $("route-overlay");
+  const showRoutes = routeOverlay.checked;
+  for (const key of document.querySelectorAll("[data-route-key]")) key.hidden = !showRoutes;
   const primary = new Set(state.layout.routes[0].connections.map(id=>id.replace(/^-/,"")));
   const active = state.layout.routes.find(route=>route.id===state.route);
-  const cutRoofs = $("shell").checked ? [] : state.viewport.instances.filter(part=>part.role==="roof").map(part=>{
+  const cutRoofs = building || $("shell").checked ? [] : state.viewport.instances.filter(part=>part.role==="roof").map(part=>{
     const [[x0,y0,z],[x1,y1]]=part.bounds;
     const points = [[x0,y0,z],[x1,y0,z],[x1,y1,z],[x0,y1,z]].map(point=>
       camera.project(worldPoint(part,point)).slice(0,2).join(","));
     return svg("polygon",{points:points.join(" "),class:"section-roof"});
   });
-  const paths = [...state.layout.connections].sort((a,b)=>+primary.has(b.id)-+primary.has(a.id)).map(link=>{
+  const paths = !showRoutes ? [] : [...state.layout.connections].sort((a,b)=>+primary.has(b.id)-+primary.has(a.id)).map(link=>{
     const main=primary.has(link.id);
+    if (visibleRegions && !(visibleRegions.has(link.from) && visibleRegions.has(link.to))) return null;
+    if (!active && !building && (interiorRegions.has(link.from) || interiorRegions.has(link.to))) return null;
     const selected=!active || active.connections.some(id=>id.replace(/^-/,"")===link.id);
+    if (!selected && denseRoutes(state.layout)) return null;
     const points=link.points_cm.map(p=>{
       const [x,y]=camera.project(p);
       return x+","+(y-(main?3:6));
     });
     return svg("polyline",{points:points.join(" "),class:main?"route-main":"route-branch",opacity:selected?1:.22});
   });
-  const items = state.layout.regions.map(r => {
+  const items = state.layout.regions.filter(r=>visibleRegions ? visibleRegions.has(r.id) : !interiorRegions.has(r.id) || entries.has(r.id)).map(r => {
+    const entry = !building && entries.get(r.id);
+    const title = entry ? entry.number : building ? r.label.split(" · ").at(-1) : r.label;
     const [x0,y0,x1,y1] = r.bounds_cm;
     const ramp = r.type==="vertical" && state.viewport.instances.find(p=>p.region===r.id && p.role==="ramp");
     const z = ramp ? worldPoint(ramp,blend(...ramp.bounds,.5))[2] : r.floor_z_cm+14;
-    const [x,y] = camera.project([(x0+x1)/2,(y0+y1)/2,z]);
+    const [x,y] = camera.project(entry ? [entry.point[0],entry.point[1],entry.point[2]+245] : [(x0+x1)/2,(y0+y1)/2,z]);
     const g = svg("g",{transform:"translate("+x+" "+(y+14)+")",class:"zone-label"+
       (state.choice.region===r.id?" selected":""),tabindex:0,role:"button","aria-label":r.label});
-    const width = Math.min(140,12*r.label.length+18);
+    const width = Math.min(176,12*title.length+18);
     g.append(svg("rect",{x:-width/2,y:-10,width,height:20,rx:4}));
     const label=svg("text",{x:0,y:4});
-    label.textContent=r.label;
+    label.textContent=title;
     g.append(label);
-    g.onclick=()=>choose(r.id);
-    g.onkeydown=event=>{if(event.key==="Enter" || event.key===" ") {event.preventDefault();choose(r.id);}};
+    g.onclick=()=>{
+      if (entry) {
+        $("building-focus").value = entry.id;
+        $("building-focus").dispatchEvent(new Event("change"));
+      } else choose(r.id);
+    };
+    g.onkeydown=event=>{if(event.key==="Enter" || event.key===" ") {event.preventDefault();g.onclick();}};
     return g;
   });
   const triad = svg("g",{class:"view-axes",transform:"translate("+(camera.width-55)+" "+(camera.height-55)+")"});
@@ -186,7 +278,7 @@ function renderMap() {
     const label=svg("text",{x:x+Math.sign(x)*5,y:y+Math.sign(y)*5,fill:color});
     label.textContent=name; triad.append(label);
   }
-  overlay.replaceChildren(...cutRoofs,...paths,...items,triad);
+  overlay.replaceChildren(...cutRoofs,...paths.filter(Boolean),...items,triad);
   $("zoom").textContent=Math.round(v.zoom*100)+"%";
   $("scale").textContent=camera.cm.toFixed(1)+" m / 100 px";
 }
@@ -317,8 +409,7 @@ function renderReview() {
         else if (state.layout.regions.some(r => r.id === issue.id)) choose(issue.id);
         else {
           const route = state.layout.routes.find(r => r.id === issue.id || r.connections.includes(issue.id));
-          state.route = route?.id || null;
-          render();
+          selectRoute(route?.id || null);
         }
       }, "issue " + issue.severity);
       item.append(element("small", issue.id + " · 实测 " + JSON.stringify(issue.actual) +
@@ -351,6 +442,12 @@ function renderReview() {
   panel.append(element("h3", "引擎通行 · 未验证"), element("p", r.runtime["说明"]));
 }
 
+function selectRoute(id) {
+  state.route = id;
+  if (id) $("route-overlay").checked = true;
+  render();
+}
+
 function render() {
   if (!state.layout) return;
   $("layout-title").textContent = state.layout.title;
@@ -359,8 +456,7 @@ function render() {
   for (const route of state.layout.routes) {
     const estimated = state.review.routes.find(r => r.id === route.id);
     const item = button("", () => {
-      state.route = state.route === route.id ? null : route.id;
-      render();
+      selectRoute(state.route === route.id ? null : route.id);
     }, "route" + (state.route === route.id ? " on" : ""));
     const text = element("span");
     text.append(element("strong", route.label), element("small", route.intent));
@@ -429,16 +525,54 @@ $("zoom-in").onclick=()=>zoom(1.25);
 $("zoom-out").onclick=()=>zoom(.8);
 $("zoom").onclick=()=>{state.view=defaultView();renderMap();};
 $("shell").onchange = renderMap;
+$("route-overlay").onchange = renderMap;
 $("inspect-tab").onclick = () => { state.tab = "inspect"; render(); };
 $("review-tab").onclick = () => { state.tab = "review"; render(); };
 
+function clearDraftLink() {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("draft")) return;
+  url.searchParams.delete("draft");
+  history.replaceState(null, "", url);
+}
+
+async function openSavedDraft(id) {
+  const {layout} = await request("/api/drafts/" + encodeURIComponent(id));
+  state.attempts = [];
+  await showLayout(layout);
+  history.replaceState(null, "", "/?draft=" + encodeURIComponent(id));
+  status("已打开草案 · " + layout.title);
+}
+
+$("open-draft").onclick = () => run(async () => {
+  const {drafts} = await request("/api/drafts");
+  const select = $("draft-select");
+  const names = new Intl.DateTimeFormat(undefined, {dateStyle:"short", timeStyle:"short"});
+  select.replaceChildren(...drafts.map(draft => {
+    const option = element("option", draft.title + " · " + names.format(draft.modified * 1000));
+    option.value = draft.id;
+    return option;
+  }));
+  const note = $("draft-status");
+  note.hidden = drafts.length > 0;
+  note.textContent = drafts.length ? "" : "此工程还没有已保存的草案。";
+  $("draft-dialog").showModal();
+});
+$("load-draft").onclick = () => run(async () => {
+  const id = $("draft-select").value;
+  if (!id) return;
+  $("draft-dialog").close();
+  await openSavedDraft(id);
+});
+
 $("demo").onclick = () => run(async () => {
-  state.attempts = []; await showLayout(structuredClone(state.example)); status("已载入示例。");
+  state.attempts = []; await showLayout(structuredClone(state.example)); clearDraftLink(); status("已载入示例。");
 });
 $("open-json").onclick = () => $("json-file").click();
 async function importJson(file) {
   if (!file) return;
   state.attempts = []; await showLayout(JSON.parse(await file.text()));
+  clearDraftLink();
   status("已导入并审查 " + file.name);
 }
 $("json-file").onchange = event => {
@@ -465,7 +599,9 @@ $("download").onclick = () => {
   a.href = url; a.download = state.layout.id + ".paper.json"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 $("save").onclick = () => run(async () => {
-  const saved = await request("/api/save", {layout:state.layout}); status("草案已保存 · " + saved.path);
+  const saved = await request("/api/save", {layout:state.layout});
+  history.replaceState(null, "", saved.url);
+  status("草案已保存 · " + state.layout.title);
 });
 
 async function authorLayout(revision) {
@@ -491,6 +627,7 @@ async function authorLayout(revision) {
   state.attempts = generated.attempts;
   state.tab = "review";
   await showLayout(generated.layout, generated.review);
+  clearDraftLink();
   status(generated.review.passed ? "布局已通过纸面量化检查和 AI 设计自查。" : "仍有审查项待处理。可查看问题并继续修改。");
 }
 $("author").onclick = () => run(() => authorLayout(false));
@@ -554,9 +691,11 @@ function showBuildProgress({kind, title, message, step, steps}) {
 }
 
 function showBuildResult(data, steps) {
+  const batches = data.verification.write_batches;
   showBuildProgress({kind:"done", title:"构建完成", steps, message:
     "已保存并重新载入校验 · " + data.map + "\n修订 " + data.revision + " · 已核对 " +
-    data.verification.actor_count + " 个 Actor\n角色通行仍需在 UE 中试玩。"});
+    data.verification.actor_count + " 个 Actor" + (batches?.length ? " · 写入 " + batches.length + " 批" : "") +
+    "\n角色通行仍需在 UE 中试玩。"});
 }
 
 $("open-build").onclick = () => {
@@ -580,8 +719,14 @@ $("preview").onclick = () => run(async () => {
   }
   state.approval = data.approval;
   const changes = data.changes;
+  const manual = data.manual_edits;
+  const batch = data.performance;
   $("build-preview").textContent = map + "\n修订 " + data.revision + " · 审查 " + data.score + " 分\n新增 " +
     changes.create + " · 重建 " + changes.rebuild + " · 移动 " + changes.update + " · 删除 " + changes.remove +
+    (data.write_batches?.length ? "\n预计施工 " + data.write_batches.length + " 批" : "") +
+    (batch ? "\n合批后预计 " + batch.ue_actors + " 个 Actor，源构件仍可编辑。" : "") +
+    (manual ? "\n保留场景手工改动 · 移动 " + manual.moved + " · 已删除 " + manual.deleted +
+      " · 手工副本 " + manual.duplicates + " · 受保护 Actor " + manual.external_preserved : "") +
     (mode === "existing" ? "\n请在 UE 中保存目标关卡并切换到其他关卡。" : "");
   $("build-preview").hidden = false; $("target-confirm-wrap").hidden = false;
   $("target-confirm").checked = false;
@@ -649,6 +794,15 @@ $("last-result").onclick = () => {
     state.shared = initial.shared;
     $("project").textContent = "UE · " + initial.project;
     $("pawn").value = initial.pawn_path;
+    const draftId = new URLSearchParams(location.search).get("draft");
+    if (draftId !== null) {
+      try { await openSavedDraft(draftId); }
+      catch (error) {
+        await showLayout(structuredClone(initial.example));
+        status(error.message, true);
+      }
+      return;
+    }
     await showLayout(structuredClone(initial.example));
     status("已载入示例。可以输入需求、上传参考或导入布局。");
   } catch (error) { status(error.message, true); }
