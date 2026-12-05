@@ -4,20 +4,22 @@
 
 ## 1. 获取发布包
 
-在 [ALCT v0.5.0](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.5.0) 下载 `ALCT-Paper-Layout-v0.5.0.zip` 和 `SHA256SUMS.txt`。通过有仓库权限的 GitHub 会话下载。核对 ZIP 的 SHA-256 后解压，保留目录结构。
+在 [ALCT v0.6.0](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0) 下载 `ALCT-Paper-Layout-v0.6.0.zip` 和 `SHA256SUMS.txt`。通过有仓库权限的 GitHub 会话下载。核对 ZIP 的 SHA-256 后解压，保留目录结构。
 
 ```powershell
-$ReleaseDir = 'D:/Downloads/ALCT-v0.5.0'
-$Archive = Join-Path $ReleaseDir 'ALCT-Paper-Layout-v0.5.0.zip'
-$Expected = ((Get-Content -LiteralPath (Join-Path $ReleaseDir 'SHA256SUMS.txt') | Select-Object -First 1) -split '\s+')[0]
+$ReleaseDir = 'D:/Downloads/ALCT-v0.6.0'
+$Name = 'ALCT-Paper-Layout-v0.6.0.zip'
+$Archive = Join-Path $ReleaseDir $Name
+$Expected = (Get-Content -LiteralPath (Join-Path $ReleaseDir 'SHA256SUMS.txt') |
+    Where-Object { $_ -like "*  $Name" } | Select-Object -First 1) -split '\s+' | Select-Object -First 1
 if ((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Expected) {
     throw 'ALCT archive hash mismatch.'
 }
 Expand-Archive -LiteralPath $Archive -DestinationPath 'D:/Tools'
-Set-Location -LiteralPath 'D:/Tools/ALCT-Paper-Layout-v0.5.0'
+Set-Location -LiteralPath 'D:/Tools/ALCT-Paper-Layout-v0.6.0'
 ```
 
-ZIP 已包含运行所需的 Python 源码、网页、schema 和 UE 构建脚本。可将其安装在工程目录之外。工作台本身使用 Python 标准库。需要原生地形能力时，按[几何操作手册](geometry-workflow.md)安装与引擎版本匹配的 ALCTEditor。
+ZIP 已包含运行所需的 Python 源码、网页、schema、UE 构建脚本和 UE 5.8.4 Win64 的 ALCTEditor 0.6.0。可将其安装在工程目录之外。工作台本身使用 Python 标准库。项目内已有 ALCTEditor 时，将项目内插件同步升级。其他引擎构建的适配要求见[几何操作手册](geometry-workflow.md)。
 
 ## 2. 检查依赖
 

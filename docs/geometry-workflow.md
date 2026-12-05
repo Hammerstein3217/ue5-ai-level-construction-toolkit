@@ -2,7 +2,7 @@
 
 ## 安装和检查
 
-1. 解压 v0.4.0 完整包，在 PowerShell 进入包含 `alct`、`ue` 和 `examples` 的目录。可选的工程内安装方式是把 `ue/ALCTEditor` 复制为工程的 `Plugins/ALCTEditor`，或将独立插件包解压到工程的 `Plugins`。确认最终路径为 `Plugins/ALCTEditor/ALCTEditor.uplugin`。如果需要在编辑器中启用插件，可从 **Edit → Plugins** 启用 **AI Level Construction Toolkit Editor** 并重启编辑器。[GitHub Releases](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases)
+1. 解压 v0.6.0 完整包，在 PowerShell 进入包含 `alct`、`ue` 和 `examples` 的目录。可选的工程内安装方式是把 `ue/ALCTEditor` 复制为工程的 `Plugins/ALCTEditor`，或将独立插件包解压到工程的 `Plugins`。确认最终路径为 `Plugins/ALCTEditor/ALCTEditor.uplugin`。如果需要在编辑器中启用插件，可从 **Edit → Plugins** 启用 **AI Level Construction Toolkit Editor** 并重启编辑器。[GitHub Releases](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases)
 2. 将 `$engine` 和 `$env:ALCT_PROJECT` 改成实际的引擎目录和 AGLS 工程文件，再运行下列命令。
 
 ```powershell

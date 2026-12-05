@@ -6,11 +6,11 @@
 
 | 入口 | 适用场景 | 安装资料 |
 | --- | --- | --- |
-| **Paper Layout v0.5.0** | 从文字、气泡图、叙事背景或纸面草图制作并审查 UE 白盒 | [下载发布包](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.5.0) · [AI 代理安装与验收](docs/paper-layout-ai-install.md) |
+| **Paper Layout v0.6.0** | 从参考图制作可审查的 UE 白盒，双向读写地形高度图 | [下载发布包](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0) · [AI 代理安装与验收](docs/paper-layout-ai-install.md) |
 | **ALCT 几何命令行** | 通过 JSON 批次编辑结构、曲面、拓扑与地形 | [操作手册](docs/geometry-workflow.md) · [AI 调用指南](docs/ai-integration.md) |
-| **ALCTEditor 原生模块** | 在支持的引擎构建中使用 Landscape 等原生扩展 | [UE 5.8.4 / Win64 插件包](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.4.0) |
+| **ALCTEditor 原生模块** | 在支持的引擎构建中使用 Landscape 等原生扩展 | [UE 5.8.4 / Win64 插件包](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0) |
 
-Paper Layout 发布包包含工作台、内核、UE 脚本桥、示例与文档。已验证的环境为 Windows、Python 3.11、UE 5.8.4 和 AGLS v2.0.1。工作台的白盒构建通过 UE 自带的 Python Script Plugin 和 Geometry Scripting 执行。AI 生成和返修使用已登录的 Codex CLI，PDF 参考图需要 `pdftoppm`。导入 JSON、预览和构建可在本地直接执行。
+Paper Layout 发布包包含工作台、内核、UE 脚本桥、预编译的 ALCTEditor、示例与文档。已验证的环境为 Windows、Python 3.11、UE 5.8.4 和 AGLS v2.0.1。工作台的白盒构建通过 UE 自带的 Python Script Plugin 和 Geometry Scripting 执行。AI 生成和返修使用已登录的 Codex CLI，PDF 参考图需要 `pdftoppm`。导入 JSON、预览和构建可在本地直接执行。
 
 解压后在 `README.md` 所在目录运行以下命令，将路径替换为本机安装位置。在浏览器打开 [Paper Layout 工作台](http://127.0.0.1:8765/)。
 
@@ -31,6 +31,8 @@ $Python = "$UE/Engine/Binaries/ThirdParty/Python3/Win64/python.exe"
 5. **进入 UE 验收。** 构建结果提供目标路径和 Actor 校验数量。角色跑图、镜头、NavMesh 以及玩法仍需在目标工程验证。
 
 快速试用可从工作台内置的**水闸检修站**开始，检查回梯、封闭外壳、泵组拆件和组件配色。写入现有目标时使用单一、非 World Partition 的 Level，并先从前台编辑器切出该关卡。ALCT 根据布局 ID 跟踪对象归属。保留 `Saved/ALCT` 中的布局及修订数据，便于后续查询和构建。
+
+在 **地形高度图** 中可导入 16 位 R16 文件，也可从已保存的 UE Level 读取 Landscape。ALCT 托管地形会分开保留生成层和手工雕刻层，通过 **预览构建** 可将两层还原到新关卡。已支持的网格和坐标要求见[高度图流程](docs/geometry-workflow.md#16-位高度图与手工雕刻)。
 
 ## 技术资料
 
