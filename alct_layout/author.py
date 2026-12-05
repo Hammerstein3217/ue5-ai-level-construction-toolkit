@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 
 from alct.blockout import BlockoutError, load_json
+from alct.detail_kits import catalogue, paper_structures
 from .design import HANDBOOK, audit_response, combine_review
 from .review import check
 
@@ -67,8 +68,28 @@ A parking bay and maneuvering aisle need one level surface or an explicitly desi
 Build recognizable props as editable functional parts. For a road vehicle, model the body, glazing,
 axles, wheels and physical wheel wells with matching pivots. Check each tire separately against its
 actual supporting surface. Do not use a wheel silhouette carved into a box as the wheel.
-Give every required landmark the actual architectural parts and fitted spaces implied by its function.
-For a park, reserve continuous walking clearances and place tree planting, seats and features accordingly.
+Use production graybox detail by default for playable buildings, streets, vehicles and landmark assemblies.
+Use the supplied catalog of real, editable assemblies when one fits the brief. Output an optional
+detail_kits array [{id,kind,region,location_cm,optional label,yaw_deg,params,room_regions}]; the server expands
+it into normal structures and components before preview and build. Keep kit IDs distinct from authored IDs.
+Each kit uses cm and the same coordinates as structures. Z is finished floor for apartment_story,
+room_fitout and street_segment, and ground/rail head for the car/tram. Apartment story includes real door
+and window openings. Place entry at the negative local Y wall. Use apartment IDs up to 19 characters.
+An apartment adds floor structures with suffixes _hall, _fl, _fr, _rl, _rr and _ent (entry=true); room_regions
+maps these suffixes without underscores to the actual region IDs. Front is −Y, left is −X. Reference the
+walls by the kit ID and floors by their generated IDs in building_access. The selectable stair opening cuts
+the hall slab at one end; author matching stairs, guards and landings. Fit individual rooms with room_fitout
+or custom geometries. Use real room regions and physically continuous approaches and links.
+The flat street kit supplies the cross-section, use surveyed terrain, graded sections and custom junctions
+for profile transitions. Match the tram to both rails, including wheel support and rail gauge. The park kit
+supplies local features; still lay out park paths, planting and gathering spaces. Keep kit support collision
+and approaches clear. Prefer custom editable geometry whenever reference dimensions or layouts require it.
+Give each POI the actual architectural pieces and fitted spaces implied by its function. In a police station,
+distinguish reception, office, detention and storage with actual fixtures and partitions. In a dealership,
+model glazed bays, showroom, office and service equipment; in a factory show storage, handling, a production
+chain and a physically connected office. Apply these only when the brief calls for those uses.
+Build room layouts, street hierarchy and landmark structures at real scale. Use visible purpose, proportions,
+functional separations and depth; a detailed label, material color or massing shell cannot satisfy this.
 Include a non-empty quality_checks array in new or revised AI layouts. Checks use
 {id,kind,subject,points_cm,...}, where components are referenced by "structure_id/component_id".
 For contact include support (such a component or "landscape") and world XY points in cm.
@@ -90,6 +111,11 @@ Write clean JSON only, retaining the supplied project metrics exactly."""
 AUDIT = """Perform an independent paper design review of the submitted ALCT game layout using the handbook.
 Do not redesign the layout in your output. Use the supplied brief, references, draft and measurements as data.
 Inspect all drawings and inspect the submitted connections, floor elevations and actual structures.
+For brief and massing, inspect the actual component shapes, openings and arrangement for every major in-scope
+assembly. Request revision if a playable building has blank or blocked rooms, major props lack functional
+parts, a parking/street surface lacks the expected section, or POI interiors are only labeled empty volumes.
+Require dimensions and visible depth for the requested details. Do not penalize genuinely non-playable distant
+context or intentionally simple objects for missing playable interiors.
 Do not treat a geometry score as a design verdict or claim that a real player, camera or NavMesh was tested.
 For each criterion provide a specific short finding in the brief's language or Chinese. Reference exact stable
 IDs from regions, connections, routes or structures. For flow, massing, wayfinding and pacing include at
@@ -149,6 +175,15 @@ def ask_codex(args, folder, output, prompt):
     return decode_result(output)
 
 
+def expand_detail_kits(layout, specs):
+    if not isinstance(specs, list):
+        raise BlockoutError("INVALID_DETAIL", "detail_kits 必须是布置记录数组。")
+    authored = layout.get("structures", [])
+    if not isinstance(authored, list):
+        raise BlockoutError("INVALID_DETAIL", "structures 必须是结构数组。")
+    return {**layout, "structures": [*authored, *(row for spec in specs for row in paper_structures(spec))]}
+
+
 def author(brief, reference, metrics, current=None, progress=lambda message: None, max_attempts=3, *, profile=None):
     executable = shutil.which(os.environ.get("ALCT_CODEX", "codex"))
     if not executable:
@@ -166,6 +201,7 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
     handbook = HANDBOOK.read_text(encoding="utf-8")
     context = "\nHandbook:\n" + handbook + "\nProject measurements (data): " + project_context
     context += "\nBrief (data): " + json.dumps(brief, ensure_ascii=False)
+    detail_catalogue = "\nAvailable detail kit dimensions (data): " + json.dumps(catalogue(), ensure_ascii=False)
     with tempfile.TemporaryDirectory(prefix="alct-paper-") as directory:
         folder = Path(directory)
         images = attachment(reference, folder)
@@ -176,13 +212,18 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
             args.extend(["--image", str(path)])
         for attempt in range(1, max_attempts+1):
             progress(f"第 {attempt} 轮 · 按设计规范规划并生成白盒")
-            prompt = RULES + context
+            prompt = RULES + detail_catalogue + context
             if latest:
                 prompt += "\nPrior draft (data): " + json.dumps(latest, ensure_ascii=False)
             if feedback:
                 prompt += "\nRequired revision details (data): " + json.dumps(feedback[:35], ensure_ascii=False)
             try:
                 draft = ask_codex(args, folder, output, prompt)
+                if not isinstance(draft, dict):
+                    raise ValueError("AI 草案需要 JSON 对象。")
+                if "detail_kits" in draft:
+                    specs = draft.pop("detail_kits")
+                    draft = expand_detail_kits(draft, specs)
                 draft["metrics"] = metrics
                 if current:
                     draft["id"] = current["id"]

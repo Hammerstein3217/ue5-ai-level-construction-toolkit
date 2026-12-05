@@ -155,14 +155,24 @@ def main():
     photo.add_argument("brief", help="JSON file describing the two references and game-art scale")
     photo.add_argument("--project", default=os.environ.get("ALCT_PROJECT"))
     photo.add_argument("--editor", default=os.environ.get("ALCT_EDITOR"))
+    detail = subcommands.add_parser("detail", help="Generate editable graybox assemblies at centimeter scale")
+    detail_commands = detail.add_subparsers(dest="action", required=True)
+    detail_commands.add_parser("list", help="List available assemblies and dimension parameters")
+    detail_build = detail_commands.add_parser("build", help="Export an operation batch for geometry execute")
+    detail_build.add_argument("file", help="JSON array of kit placements, or - for stdin")
+    detail_build.add_argument("--expect-revision", type=int, required=True)
+    detail_build.add_argument("--request-id", required=True)
     blockout_parser(subcommands)
     geometry_parser(subcommands)
     args = parser.parse_args()
     result = {"ok": False, "data": {}, "warnings": [], "errors": []}
     try:
         if args.command == "capabilities":
+            from .detail_kits import catalogue
+
             result.update(ok=True, data={
-                "commands": ["capabilities", "geometry", "blockout", "validate", "road-bounds", "diff", "photo-prop"],
+                "commands": ["capabilities", "geometry", "blockout", "validate", "road-bounds", "diff", "photo-prop", "detail"],
+                "detail_kits": catalogue(),
                 "geometry": {"schema": "2.0", "commands": ["execute", "query", "history", "undo", "redo", "migrate", "raycast"],
                              "operations": list(OPS), "shapes": list(SHAPES) + sorted(KINDS),
                              "persistence": "one shared UE map per project and independent source revisions",
@@ -188,6 +198,12 @@ def main():
             result.update(ok=data["passed"] if args.action == "quality" else True, data=data)
         elif args.command == "geometry":
             result.update(ok=True, data=run_geometry(args))
+        elif args.command == "detail":
+            from .detail_kits import catalogue, operation_batch
+
+            data = (catalogue() if args.action == "list" else
+                    operation_batch(read(args.file), args.expect_revision, args.request_id))
+            result.update(ok=True, data=data)
         elif args.command == "photo-prop":
             from .photo_prop import build
 

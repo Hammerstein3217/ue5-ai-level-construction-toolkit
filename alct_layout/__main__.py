@@ -13,11 +13,13 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 from alct.blockout import GEOMETRY_MAP, BlockoutError, load_json
+from alct.detail_kits import catalogue
 from alct.editor import Editor, read_path
 
-from .author import author
+from .author import author, expand_detail_kits
 from .build import Builder
 from .design import AGLS
+from .model import compile_layout
 from .scene import scene
 
 
@@ -126,7 +128,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/workbench":
             with self.server.job_lock:
                 jobs = sum(job["status"] == "running" for job in self.server.jobs.values())
-            self.send(200, {"active_jobs": jobs, "graybox": True, "manual_reconcile": True, "quality_checks": True})
+            self.send(200, {"active_jobs": jobs, "graybox": True, "manual_reconcile": True, "quality_checks": True,
+                            "detail_kits": catalogue()})
         elif path == "/api/start":
             self.send(200, {"key": self.server.key, "project": self.server.editor.project.stem,
                             "example": self.server.demo, "metrics": self.server.metrics,
@@ -181,6 +184,10 @@ class Handler(BaseHTTPRequestHandler):
             return builder.review(data["layout"])
         if path == "/api/scene":
             return scene(data["layout"])
+        if path == "/api/detail-kits":
+            layout = expand_detail_kits(data["layout"], data["detail_kits"])
+            compile_layout(layout)
+            return {"layout": layout}
         if path == "/api/save":
             layout = data["layout"]
             return {"path": builder.save(layout), "url": "/?draft=" + layout["id"]}
