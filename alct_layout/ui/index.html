@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ALCT · Paper Layout</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/viewport.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="header">
+    <div class="brand"><span class="mark">A</span><div><strong>ALCT</strong><span>Paper Layout</span></div></div>
+    <div class="project" id="project">连接工程</div>
+    <div class="header-actions">
+      <button id="open-json">导入 JSON</button>
+      <button id="download">导出 JSON</button>
+      <button id="save">保存草案</button>
+      <button class="primary" id="open-build">预览构建 <span>↗</span></button>
+    </div>
+  </header>
+  <main class="workspace">
+    <aside class="left panel">
+      <section>
+        <div class="section-title"><h2>输入与生成</h2><button class="link" id="demo">载入示例</button></div>
+        <label for="brief">关卡需求</label>
+        <textarea id="brief" rows="5" placeholder="输入关卡描述、故事背景、区域与连接要求…"></textarea>
+        <label class="upload" for="reference"><span aria-hidden="true">↑</span><span id="file-label">添加气泡图或纸面白盒</span></label>
+        <input id="reference" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,.txt,.md,.json" hidden>
+        <div class="pair"><button class="primary" id="author">生成布局</button><button id="revise">AI 修改</button></div>
+        <button class="link metrics-link" id="open-metrics">角色尺度与移动参数</button>
+      </section>
+      <section class="region-section">
+        <div class="section-title"><h2>空间结构</h2><span id="region-count" class="pill"></span></div>
+        <div id="regions" class="region-list"></div>
+      </section>
+    </aside>
+    <section class="stage">
+      <div class="stage-header">
+        <div><h1 id="layout-title">Paper Layout</h1><p id="layout-intent"></p></div>
+        <div class="view-control" aria-label="视图操作">
+          <button id="zoom-out" title="缩小">−</button><button id="zoom" title="适配视图">100%</button><button id="zoom-in" title="放大">+</button>
+        </div>
+      </div>
+      <div class="map-frame">
+        <canvas id="map" aria-label="固定 45° 正交斜俯视图" title="拖拽平移，滚轮缩放" tabindex="0"></canvas>
+        <svg id="map-labels" aria-label="区域标签"></svg>
+        <div class="view-caption">45° 斜俯视 · 固定视角</div>
+        <div class="legend"><span><i class="main-key"></i>主线</span><span><i class="branch-key"></i>回环／支路</span><label><input id="shell" type="checkbox">完整外壳</label></div>
+        <div class="map-scale" id="scale"></div>
+      </div>
+      <section class="routes-section"><div class="section-title"><h2>动线与流程估时</h2><span class="pill">纸面估算</span></div><div id="routes" class="routes"></div></section>
+    </section>
+    <aside class="right panel">
+      <div class="tabs" role="tablist"><button id="inspect-tab" class="on">结构详情</button><button id="review-tab">审查评分</button></div>
+      <section id="inspect"></section>
+      <section id="review" hidden></section>
+    </aside>
+  </main>
+  <footer class="status"><span class="status-dot"></span><span id="status" role="status">正在加载工作台</span><button class="link" id="last-result" hidden>查看构建结果</button></footer>
+  <input id="json-file" type="file" accept=".json,application/json" hidden>
+  <dialog id="build-dialog" aria-labelledby="build-title">
+    <form method="dialog" class="dialog-close"><button id="build-close" aria-label="关闭">×</button></form>
+    <h2 id="build-title">构建到 UE</h2>
+    <label for="target-mode">目标类型</label>
+    <select id="target-mode"><option value="new">新建 Level</option><option value="existing">指定现有 Level</option><option value="shared">共用 ALCT Level</option></select>
+    <label for="target">Level 包路径</label><input id="target" type="text" spellcheck="false">
+    <div class="callout" id="build-preview" hidden></div>
+    <label class="check" id="target-confirm-wrap" hidden><input id="target-confirm" type="checkbox">确认布局与目标 Level</label>
+    <section class="build-progress" id="build-progress" hidden>
+      <div class="build-progress-head"><span id="build-stage"></span><span id="build-elapsed" aria-hidden="true"></span></div>
+      <progress id="build-bar" aria-label="已完成的构建阶段"></progress>
+      <p id="build-status" role="status" aria-atomic="true" tabindex="-1"></p>
+    </section>
+    <div class="pair"><button id="preview">检查并预览</button><button class="primary" id="build" disabled>确认并构建</button></div>
+  </dialog>
+  <dialog id="metrics-dialog">
+    <form method="dialog" class="dialog-close"><button aria-label="关闭">×</button></form>
+    <h2>角色尺度</h2>
+    <label for="pawn">UE 角色类路径</label><input id="pawn" type="text" spellcheck="false">
+    <button id="probe">读取 UE 角色默认数据</button>
+    <div id="metric-fields"></div>
+    <button class="primary" id="apply-metrics">使用这些尺度</button>
+  </dialog>
+</body>
+</html>

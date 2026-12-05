@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from alct.blockout import GEOMETRY_MAP, BlockoutError, change_summary, digest, map_path, validate_plan
 from alct.editor import Editor, file_hash, read_path, terrain_transition, write_json
+from blockout_color import checked_color, ensure_colors, material_path
 from profile_geometry import build_profile, check_profile_collision, profile_bounds
 
 
@@ -173,6 +174,7 @@ def preflight_assets(plan):
             if path not in result:
                 result[path] = u.load_asset(path)
             require(isinstance(result[path], asset_class), "INVALID_ASSET", f"Expected a {name} at {path}.", obj["id"])
+    result.update(ensure_colors(obj["color_hex"] for obj in plan["objects"] if "color_hex" in obj))
     return result
 
 
@@ -246,11 +248,12 @@ def build_actor(actor, obj, assets, plan_id):
     if shape["kind"] == "anchor":
         actor.get_editor_property("root_component").set_mobility(u.ComponentMobility.STATIC)
         return actor
-    if "material_path" in obj:
-        mesh_component(actor).set_material(0, assets[obj["material_path"]])
+    path = material_path(obj)
     if shape["kind"] == "asset":
         component = actor.static_mesh_component
         component.set_static_mesh(assets[shape["path"]])
+        if path:
+            component.set_material(0, assets[path])
         component.set_collision_profile_name("BlockAll")
         return actor
     component = actor.get_dynamic_mesh_component()
@@ -258,6 +261,8 @@ def build_actor(actor, obj, assets, plan_id):
     mesh = component.get_dynamic_mesh()
     mesh.reset()
     populate_mesh(mesh, shape)
+    if path:
+        component.set_material(0, assets[path])
     require(mesh.get_triangle_count() > 0 and mesh.get_is_closed_mesh(), "GEOMETRY_FAILED", obj["label"], obj["id"])
     component.set_collision_profile_name("BlockAll")
     component.enable_complex_as_simple_collision()
@@ -331,11 +336,18 @@ def check_dynamic(actor, obj):
     return tri
 
 
-def check_workspace(world, members):
+def check_workspace(world, members, custom=False):
     settings = world.get_world_settings()
-    marks = {tag for tag in tags(settings) if tag.startswith(PLAN)}
+    prefix = PLAN + "geo_paper_" if custom else PLAN
+    marks = {tag for tag in tags(settings) if tag.startswith(prefix)}
     require(marks == {PLAN + owner + ":" + hash_value for owner, hash_value in members.items()},
             "PLAN_MISMATCH", "The shared map membership differs from the verified index.")
+    if custom:
+        levels = u.EditorLevelUtils.get_levels(world)
+        require(world_partition(world) == "unpartitioned" and len(levels) == 1
+                and not levels[0].get_editor_property("use_external_actors"),
+                "UNSUPPORTED_CAPABILITY", "Paper Layout requires a single level without external actor packages.")
+        return
     if u.EditorAssetLibrary.does_asset_exist(GAME_MODE):
         require(default_pawn(world) == PAWN, "PLAYER_MISMATCH", "The shared map does not use the AGLS default pawn.")
     _, setup, others = discover(world, WORKSPACE_SETUP)
@@ -348,7 +360,7 @@ def check_workspace(world, members):
                 "EXTERNAL_EDIT", f"Actor outside the shared ALCT map index: {actor.get_name()}.")
 
 
-def check_world(world, plan, terrain=None, workspace=False):
+def check_world(world, plan, terrain=None, workspace=False, package=None):
     settings = world.get_world_settings()
     prefix = PLAN + (plan["plan_id"] + ":" if workspace else "")
     require(prefix + digest(plan) in tags(settings), "PLAN_MISMATCH", "Map does not record this exact plan.")
@@ -372,6 +384,7 @@ def check_world(world, plan, terrain=None, workspace=False):
     opening_count = 0
     recessed_count = 0
     loft_count = 0
+    colored_count = 0
     for obj in plan["objects"]:
         ident = obj["id"]
         actor = actors[ident]
@@ -407,19 +420,25 @@ def check_world(world, plan, terrain=None, workspace=False):
                 "ASSET_MISMATCH", obj["label"], ident,
             )
             asset_count += 1
-        if "material_path" in obj:
+        if material_path(obj):
             material = mesh_component(actor).get_material(0)
-            require(material and material.get_path_name().split(".")[0] == obj["material_path"],
+            matches_material = checked_color(material, obj["color_hex"]) if "color_hex" in obj else (
+                material and material.get_path_name().split(".")[0] == obj["material_path"])
+            require(matches_material,
                     "MATERIAL_MISMATCH", obj["label"], ident)
+            colored_count += "color_hex" in obj
     result = {
-        "map": GEOMETRY_MAP if workspace else map_path(plan), "actor_count": len(actors), "asset_instances": asset_count,
+        "map": package or (GEOMETRY_MAP if workspace else map_path(plan)),
+        "actor_count": len(actors), "asset_instances": asset_count,
         "dynamic_triangles": triangles, "torus_collision_traces": torus_traces,
         "profile_openings": opening_count, "profile_recesses": recessed_count,
         "profile_lofts": loft_count, "attachments": attachment_count,
-        "external_loaded_actors": 0 if workspace else len(external),
+        "external_loaded_actors": len(external) if package or not workspace else 0,
         "default_pawn": default_pawn(world),
         "pie": "not_run",
     }
+    if colored_count:
+        result["colored_actors"] = colored_count
     if terrain is not None:
         from terrain_backend import verify_terrain
 
@@ -442,6 +461,16 @@ def load_level(editor, package):
     return world
 
 
+def protected_actors(world, plan_id):
+    _, _, external = discover(world, plan_id)
+    return {
+        actor.get_name(): (actor.get_class().get_name(), actor.get_actor_label(), str(actor.get_actor_transform()),
+                           tuple(tags(actor)), actor.get_attach_parent_actor().get_name()
+                           if actor.get_attach_parent_actor() else None)
+        for actor in external
+    }
+
+
 def apply(editor, job):
     plan = validate_plan(job["plan"])
     geometry = plan.get("backend") == "geometry"
@@ -451,7 +480,10 @@ def apply(editor, job):
     old_terrain, new_terrain = terrain_transition(previous, plan)
     if new_terrain is not None:
         require(digest(new_terrain) == job.get("terrain_sha256"), "STALE_STATE", "Landscape solve differs from preview.")
-    package = GEOMETRY_MAP if workspace else map_path(plan)
+    custom_package = job.get("workspace_map")
+    require(not custom_package or (workspace and geometry and plan["plan_id"].startswith("geo_paper_")),
+            "INVALID_MAP", "Explicit targets are reserved for Paper Layout geometry.")
+    package = custom_package or (GEOMETRY_MAP if workspace else map_path(plan))
     target = editor.level_file(package)
     base = job["base_sha256"]
     expected_target_hash = base if workspace else None
@@ -462,16 +494,23 @@ def apply(editor, job):
     if base:
         source = target if workspace else editor.level_file(map_path(previous))
         require(file_hash(source) == base, "STALE_STATE", str(source))
-        world = u.EditorLoadingAndSavingUtils.new_map_from_template(str(source), False)
-        require(world and world.get_path_name().startswith("/Temp/"), "LOAD_FAILED", str(source))
+        if custom_package:
+            world = load_level(editor, package)
+        else:
+            world = u.EditorLoadingAndSavingUtils.new_map_from_template(str(source), False)
+            require(world and world.get_path_name().startswith("/Temp/"), "LOAD_FAILED", str(source))
         if workspace:
-            check_workspace(world, members)
+            check_workspace(world, members, bool(custom_package))
+        if custom_package and not previous:
+            require(not discover(world, plan["plan_id"])[0], "OWNERSHIP_CONFLICT",
+                    "The target already has objects with this layout ID.")
         if previous:
-            check_world(world, previous, old_terrain, workspace)
+            check_world(world, previous, old_terrain, workspace, custom_package)
     else:
         world = u.EditorLoadingAndSavingUtils.new_blank_map(False)
         require(world is not None, "LOAD_FAILED", "UE could not create a blank map.")
     require(world_partition(world) == "unpartitioned", "UNSUPPORTED_CAPABILITY", "Expected a non-partitioned test map.")
+    protected = protected_actors(world, plan["plan_id"]) if custom_package and base else None
     with u.ScopedEditorTransaction("ALCT blockout revision") as transaction:
         try:
             if not previous and not geometry:
@@ -512,14 +551,15 @@ def apply(editor, job):
                 if ident in delta["update"]:
                     actor = actors[ident]
                     update_transform(actor, obj)
-                    if obj.get("material_path") != old_objects[ident].get("material_path"):
-                        mesh_component(actor).set_material(0, assets.get(obj.get("material_path")))
+                    path = material_path(obj)
+                    if path != material_path(old_objects[ident]):
+                        mesh_component(actor).set_material(0, assets.get(path))
                     continue
                 actor = actors.get(ident)
                 if actor is not None and not isinstance(actor, mesh_class(obj)):
                     require(actor_subsystem().destroy_actor(actor), "DELETE_FAILED", obj["label"], ident)
                     actor = None
-                if actor and "material_path" not in obj and "material_path" in old_objects[ident]:
+                if actor and not material_path(obj) and material_path(old_objects[ident]):
                     mesh_component(actor).set_material(0, None)
                 actors[ident] = build_actor(actor, obj, assets, plan["plan_id"])
                 if workspace:
@@ -533,8 +573,11 @@ def apply(editor, job):
             marker = PLAN + (plan["plan_id"] + ":" if workspace else "")
             settings.tags = [tag for tag in tags(settings) if not tag.startswith(marker)] + [marker + digest(plan)]
             if workspace:
-                check_workspace(world, {**members, plan["plan_id"]: digest(plan)})
-            report = check_world(world, plan, new_terrain, workspace)
+                check_workspace(world, {**members, plan["plan_id"]: digest(plan)}, bool(custom_package))
+            if protected is not None:
+                require(protected_actors(world, plan["plan_id"]) == protected, "EXTERNAL_EDIT",
+                        "A protected actor would change. This layout was not saved.")
+            report = check_world(world, plan, new_terrain, workspace, custom_package)
             if terrain_write is not None:
                 report["terrain_write"] = terrain_write
             if heightfield_write is not None:
@@ -656,12 +699,32 @@ def dispatch(job):
         plan = validate_plan(job["plan"])
         _, terrain = terrain_transition(None, plan)
         members = job.get("workspace")
-        world = load_level(editor, GEOMETRY_MAP if members is not None else map_path(plan))
+        custom_package = job.get("workspace_map")
+        world = load_level(editor, custom_package or (GEOMETRY_MAP if members is not None else map_path(plan)))
         if members is not None:
-            check_workspace(world, members)
-        return check_world(world, plan, terrain, members is not None)
+            check_workspace(world, members, bool(custom_package))
+        return check_world(world, plan, terrain, members is not None, custom_package)
     if action == "inspect":
         return inspect_world(load_level(editor, job["map"]), job)
+    if action == "paper_metrics":
+        pawn_path = job["pawn_path"]
+        require(pawn_path.startswith(("/Game/", "/Script/")), "INVALID_ASSET", "Expected a project pawn class.")
+        if pawn_path.startswith("/Game/"):
+            pawn = u.EditorAssetLibrary.load_blueprint_class(pawn_path.split(".")[0])
+        else:
+            pawn = u.load_class(None, pawn_path)
+        require(pawn is not None, "INVALID_ASSET", pawn_path)
+        cdo = u.get_default_object(pawn)
+        capsule = cdo.get_editor_property("capsule_component")
+        movement = cdo.get_editor_property("character_movement")
+        return {
+            "source": pawn.get_path_name() + " defaults",
+            "capsule_diameter_cm": 2*capsule.get_unscaled_capsule_radius(),
+            "capsule_height_cm": 2*capsule.get_unscaled_capsule_half_height(),
+            "step_cm": movement.get_editor_property("max_step_height"),
+            "slope_deg": movement.get_editor_property("walkable_floor_angle"),
+            "speed_cm_s": movement.get_editor_property("max_walk_speed"),
+        }
     if action == "geometry_raycast":
         world = load_level(editor, job["map"])
         return {"source": "ue_visibility_collision", "hits": [trace_geometry(world, ray) for ray in job["rays"]]}

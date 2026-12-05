@@ -32,6 +32,7 @@
           "roll_deg": {"$ref": "#/$defs/angle"},
           "parent_id": {"type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"},
           "material_path": {"$ref": "#/$defs/asset_path"},
+          "color_hex": {"$ref": "#/$defs/color"},
           "shape": {
             "oneOf": [
               {
@@ -103,12 +104,14 @@
             ]
           }
         },
+        "not": {"required": ["material_path", "color_hex"]},
         "if": {"properties": {"shape": {"properties": {"kind": {"const": "anchor"}}}}},
-        "then": {"not": {"required": ["material_path"]}}
+        "then": {"not": {"anyOf": [{"required": ["material_path"]}, {"required": ["color_hex"]}]}}
       }
     }
   },
   "$defs": {
+    "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"},
     "mesh": {
       "type": "object", "additionalProperties": false, "required": ["kind", "vertices_cm", "triangles"],
       "properties": {

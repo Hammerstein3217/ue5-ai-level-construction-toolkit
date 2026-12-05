@@ -11,6 +11,7 @@ MAP_ROOT = "/Game/Levels/Testing/ALCT"
 GEOMETRY_MAP = MAP_ROOT + "/ALCT_Objects"
 SLUG = re.compile(r"[a-z][a-z0-9_]{0,47}")
 ASSET_PATH = re.compile(r"/[A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)+")
+COLOR_HEX = re.compile(r"#[0-9A-Fa-f]{6}")
 SHAPES = {
     "box": {"size_cm"},
     "stairs": {"size_cm", "steps"},
@@ -217,7 +218,7 @@ def validate_plan(plan):
     ids = set()
     for obj in plan["objects"]:
         if not fields(obj, {"id", "label", "location_cm", "shape"},
-                      {"yaw_deg", "pitch_deg", "roll_deg", "parent_id", "material_path"}):
+                      {"yaw_deg", "pitch_deg", "roll_deg", "parent_id", "material_path", "color_hex"}):
             fail("Invalid object fields.")
         ident = obj["id"]
         if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident):
@@ -245,6 +246,9 @@ def validate_plan(plan):
             and ASSET_PATH.fullmatch(obj["material_path"])
         ):
             fail("material_path must be a UE material package path.", ident)
+        if "color_hex" in obj and (not isinstance(obj["color_hex"], str)
+                                   or not COLOR_HEX.fullmatch(obj["color_hex"]) or "material_path" in obj):
+            fail("color_hex must be an sRGB #RRGGBB value and cannot be combined with material_path.", ident)
 
         shape = obj["shape"]
         kind = shape.get("kind") if isinstance(shape, dict) else None
@@ -254,7 +258,7 @@ def validate_plan(plan):
         mesh_fields = {"normal_angle_deg"} if kind == "mesh" else set()
         if not fields(shape, SHAPES[kind] | {"kind"}, profile_fields | mesh_fields):
             fail(f"Invalid fields for {kind}.", ident)
-        if kind == "anchor" and "material_path" in obj:
+        if kind == "anchor" and ("material_path" in obj or "color_hex" in obj):
             fail("An anchor has no material slot.", ident)
         if kind in {"box", "stairs"} and not vector(shape["size_cm"], 3, 1, 100000):
             fail("size_cm requires three lengths from 1 to 100000 cm.", ident)

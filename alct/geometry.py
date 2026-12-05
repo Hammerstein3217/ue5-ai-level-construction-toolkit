@@ -19,7 +19,7 @@ from .workspace import GeometryWorkspace
 ALIAS = re.compile(r"[a-z][a-z0-9_]{0,43}")
 REQUEST_ID = re.compile(r"[A-Za-z0-9_.-]{1,80}")
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-POSE = {"location_cm", "yaw_deg", "pitch_deg", "roll_deg", "parent", "material_path"}
+POSE = {"location_cm", "yaw_deg", "pitch_deg", "roll_deg", "parent", "material_path", "color_hex"}
 OPS = {
     "shape.define": ({"id", "shape"}, set()),
     "shape.patch": ({"target", "scope", "set"}, set()),
@@ -161,7 +161,7 @@ def apply_op(content, row, document, sequence):
         obj = objects[object_alias(objects, row["target"])]
         patch = row["set"]
         if not isinstance(patch, dict) or not patch or patch.keys() - POSE:
-            fail("Expected a nonempty transform, parent or material patch.")
+            fail("Expected a nonempty transform, parent, material or color patch.")
         for key, value in patch.items():
             if value is None and key != "location_cm":
                 obj.pop(key, None)

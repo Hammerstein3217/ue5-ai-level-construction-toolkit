@@ -92,7 +92,8 @@
         "pitch_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
         "roll_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
         "parent": {"anyOf": [{"$ref": "#/$defs/alias"}, {"type": "null"}]},
-        "material_path": {"anyOf": [{"$ref": "#/$defs/asset"}, {"type": "null"}]}
+        "material_path": {"anyOf": [{"$ref": "#/$defs/asset"}, {"type": "null"}]},
+        "color_hex": {"anyOf": [{"$ref": "blockout-1.0.json#/$defs/color"}, {"type": "null"}]}
       }
     },
     "terrain_grid": {
@@ -142,7 +143,8 @@
             "pitch_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
             "roll_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
             "parent": {"anyOf": [{"$ref": "#/$defs/alias"}, {"type": "null"}]},
-            "material_path": {"anyOf": [{"$ref": "#/$defs/asset"}, {"type": "null"}]}
+            "material_path": {"anyOf": [{"$ref": "#/$defs/asset"}, {"type": "null"}]},
+            "color_hex": {"anyOf": [{"$ref": "blockout-1.0.json#/$defs/color"}, {"type": "null"}]}
           },
           "oneOf": [
             {"required": ["definition"], "properties": {"op": {"const": "object.create"}, "definition": {"$ref": "#/$defs/alias"}}},

@@ -1,0 +1,4844 @@
+{
+  "schema_version": "1.0",
+  "id": "sluice_station",
+  "title": "水闸检修站",
+  "source": "ALCT 白盒验收示例 × AGLS 角色尺度",
+  "intent": "主线以低前廊、开敞分流厅和折流窄廊控制泵房的揭示。支路从侧口抬高视点，再经独立入口汇合。 建筑采取闭合室内围护，连续基础、坡道护缘与实体顶板限定玩家视野及可达边界。",
+  "metrics": {
+    "source": "AGLS 角色蓝图与森林 R002 跑图记录",
+    "capsule_diameter_cm": 70,
+    "capsule_height_cm": 180,
+    "speed_cm_s": 375,
+    "step_cm": 45,
+    "slope_deg": 40.78,
+    "width_margin_cm": 90,
+    "height_margin_cm": 45
+  },
+  "regions": [
+    {
+      "id": "approach",
+      "label": "进水渠前廊",
+      "type": "entry",
+      "bounds_cm": [
+        -140,
+        -205,
+        690,
+        240
+      ],
+      "floor_z_cm": 0,
+      "function": "低净高引导视线穿过门洞。"
+    },
+    {
+      "id": "junction",
+      "label": "分流大厅",
+      "type": "hub",
+      "bounds_cm": [
+        690,
+        -470,
+        1870,
+        470
+      ],
+      "floor_z_cm": 0,
+      "function": "空间展开后，主路进入折廊，北侧岔口可登高。",
+      "landmark": "明水池和顶部溢流构架。"
+    },
+    {
+      "id": "baffle",
+      "label": "折流窄廊",
+      "type": "transition",
+      "bounds_cm": [
+        1870,
+        -315,
+        2570,
+        315
+      ],
+      "floor_z_cm": 0,
+      "function": "错位隔墙延迟泵房的揭示。"
+    },
+    {
+      "id": "pump",
+      "label": "泵房",
+      "type": "landmark",
+      "bounds_cm": [
+        2570,
+        -560,
+        3930,
+        500
+      ],
+      "floor_z_cm": 0,
+      "function": "高跨泵房容纳主泵与独立回梯。",
+      "landmark": "泵组和上方吊架。"
+    },
+    {
+      "id": "ascent",
+      "label": "登高坡廊",
+      "type": "vertical",
+      "bounds_cm": [
+        1220,
+        470,
+        2680,
+        1040
+      ],
+      "floor_z_cm": 0,
+      "function": "越过分流厅围壁，从上层绕开折廊。"
+    },
+    {
+      "id": "gallery",
+      "label": "上层巡检台",
+      "type": "optional",
+      "bounds_cm": [
+        2680,
+        500,
+        3930,
+        1120
+      ],
+      "floor_z_cm": 360,
+      "function": "抬高视点观察泵组，再沿独立回梯下到主泵房。",
+      "landmark": "低栏板留出跨层视线。"
+    }
+  ],
+  "connections": [
+    {
+      "id": "approach_hall",
+      "from": "approach",
+      "to": "junction",
+      "kind": "open",
+      "width_cm": 220,
+      "height_cm": 245,
+      "points_cm": [
+        [
+          200,
+          0,
+          0
+        ],
+        [
+          1200,
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "hall_baffle",
+      "from": "junction",
+      "to": "baffle",
+      "kind": "open",
+      "width_cm": 190,
+      "height_cm": 245,
+      "points_cm": [
+        [
+          1200,
+          0,
+          0
+        ],
+        [
+          1935,
+          0,
+          0
+        ],
+        [
+          2105,
+          0,
+          0
+        ],
+        [
+          2225,
+          112,
+          0
+        ],
+        [
+          2390,
+          112,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "baffle_pump",
+      "from": "baffle",
+      "to": "pump",
+      "kind": "open",
+      "width_cm": 204,
+      "height_cm": 245,
+      "points_cm": [
+        [
+          2390,
+          112,
+          0
+        ],
+        [
+          2640,
+          112,
+          0
+        ],
+        [
+          2900,
+          -90,
+          0
+        ],
+        [
+          3550,
+          -235,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "hall_ramp",
+      "from": "junction",
+      "to": "ascent",
+      "kind": "vertical",
+      "width_cm": 198,
+      "height_cm": 245,
+      "points_cm": [
+        [
+          1200,
+          0,
+          0
+        ],
+        [
+          1370,
+          95,
+          0
+        ],
+        [
+          1370,
+          705,
+          0
+        ],
+        [
+          1514,
+          730,
+          0
+        ],
+        [
+          2530,
+          730,
+          360
+        ],
+        [
+          2610,
+          730,
+          360
+        ]
+      ]
+    },
+    {
+      "id": "ramp_gallery",
+      "from": "ascent",
+      "to": "gallery",
+      "kind": "open",
+      "width_cm": 198,
+      "height_cm": 245,
+      "points_cm": [
+        [
+          2610,
+          730,
+          360
+        ],
+        [
+          3100,
+          730,
+          360
+        ]
+      ]
+    },
+    {
+      "id": "gallery_return",
+      "from": "gallery",
+      "to": "pump",
+      "kind": "vertical",
+      "width_cm": 188,
+      "height_cm": 245,
+      "points_cm": [
+        [
+          3100,
+          730,
+          360
+        ],
+        [
+          3550,
+          730,
+          360
+        ],
+        [
+          3550,
+          500,
+          360
+        ],
+        [
+          3550,
+          -160,
+          0
+        ],
+        [
+          3550,
+          -235,
+          0
+        ]
+      ],
+      "clearance_profile": "stairs"
+    }
+  ],
+  "routes": [
+    {
+      "id": "main",
+      "label": "主线 · 收束后揭示",
+      "intent": "低前廊进入分流厅，经折流窄廊进入高跨泵房。",
+      "connections": [
+        "approach_hall",
+        "hall_baffle",
+        "baffle_pump"
+      ],
+      "dwell_seconds": 3
+    },
+    {
+      "id": "loop",
+      "label": "支路 · 登高绕行",
+      "intent": "绕过折廊，从巡检台观察泵组，再沿独立回梯下到泵房。",
+      "connections": [
+        "approach_hall",
+        "hall_ramp",
+        "ramp_gallery",
+        "gallery_return"
+      ],
+      "dwell_seconds": 6
+    }
+  ],
+  "structures": [
+    {
+      "id": "approach_floor",
+      "region": "approach",
+      "label": "进水渠前廊地板",
+      "role": "floor",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "提供连续地面与标高衔接。",
+      "components": [
+        {
+          "id": "body",
+          "label": "前廊地坪",
+          "location_cm": [
+            275.0,
+            17.5,
+            -17.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              830,
+              445,
+              34
+            ]
+          },
+          "color_hex": "#677C89"
+        }
+      ]
+    },
+    {
+      "id": "junction_floor",
+      "region": "junction",
+      "label": "分流大厅地板",
+      "role": "floor",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "提供连续地面与标高衔接。",
+      "components": [
+        {
+          "id": "body",
+          "label": "分流大厅地板",
+          "location_cm": [
+            1280.0,
+            0.0,
+            -17.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              1180,
+              940,
+              34
+            ]
+          },
+          "color_hex": "#677C89"
+        }
+      ]
+    },
+    {
+      "id": "baffle_floor",
+      "region": "baffle",
+      "label": "折流窄廊地板",
+      "role": "floor",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "提供连续地面与标高衔接。",
+      "components": [
+        {
+          "id": "body",
+          "label": "折流窄廊地板",
+          "location_cm": [
+            2220.0,
+            0.0,
+            -17.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              700,
+              630,
+              34
+            ]
+          },
+          "color_hex": "#677C89"
+        }
+      ]
+    },
+    {
+      "id": "pump_floor",
+      "region": "pump",
+      "label": "泵房地板",
+      "role": "floor",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "提供连续地面与标高衔接。",
+      "components": [
+        {
+          "id": "body",
+          "label": "泵房地板",
+          "location_cm": [
+            3250.0,
+            -30.0,
+            -17.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              1360,
+              1060,
+              34
+            ]
+          },
+          "color_hex": "#677C89"
+        }
+      ]
+    },
+    {
+      "id": "ascent_floor",
+      "region": "ascent",
+      "label": "登高坡廊地板",
+      "role": "floor",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "提供连续地面与标高衔接。",
+      "components": [
+        {
+          "id": "body",
+          "label": "坡廊底板",
+          "location_cm": [0, 0, -34],
+          "shape": {
+            "kind": "extrusion",
+            "outline_cm": [[1220,470],[2570,470],[2570,500],[2680,500],[2680,1040],[1220,1040]],
+            "height_cm": 34
+          },
+          "color_hex": "#677C89"
+        }
+      ]
+    },
+    {
+      "id": "gallery_floor",
+      "region": "gallery",
+      "label": "上层巡检台地板",
+      "role": "floor",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "提供连续地面与标高衔接。",
+      "components": [
+        {
+          "id": "body",
+          "label": "上层巡检台地板",
+          "location_cm": [
+            3305.0,
+            810.0,
+            343.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              1250,
+              620,
+              34
+            ]
+          },
+          "color_hex": "#677C89"
+        }
+      ]
+    },
+    {
+      "id": "approach_roof",
+      "region": "approach",
+      "label": "进水渠前廊顶盖",
+      "role": "roof",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "用实际净高表达空间收放。",
+      "components": [
+        {
+          "id": "body",
+          "label": "前廊顶板",
+          "location_cm": [
+            275.0,
+            17.5,
+            291.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              830,
+              445,
+              30
+            ]
+          },
+          "color_hex": "#829198"
+        }
+      ]
+    },
+    {
+      "id": "junction_roof",
+      "region": "junction",
+      "label": "分流大厅顶盖",
+      "role": "roof",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "用实际净高表达空间收放。",
+      "components": [
+        {
+          "id": "body",
+          "label": "分流大厅顶盖",
+          "location_cm": [
+            1280.0,
+            0.0,
+            550.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              1180,
+              940,
+              30
+            ]
+          },
+          "color_hex": "#829198"
+        }
+      ]
+    },
+    {
+      "id": "baffle_roof",
+      "region": "baffle",
+      "label": "折流窄廊顶盖",
+      "role": "roof",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "用实际净高表达空间收放。",
+      "components": [
+        {
+          "id": "body",
+          "label": "折流窄廊顶盖",
+          "location_cm": [
+            2220.0,
+            0.0,
+            287.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              700,
+              630,
+              30
+            ]
+          },
+          "color_hex": "#829198"
+        }
+      ]
+    },
+    {
+      "id": "pump_roof",
+      "region": "pump",
+      "label": "泵房顶盖",
+      "role": "roof",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "用实际净高表达空间收放。",
+      "components": [
+        {
+          "id": "body",
+          "label": "泵房顶盖",
+          "location_cm": [
+            3250.0,
+            -30.0,
+            795.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              1360,
+              1060,
+              30
+            ]
+          },
+          "color_hex": "#829198"
+        }
+      ]
+    },
+    {
+      "id": "approach_n",
+      "region": "approach",
+      "label": "前廊背墙",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "前廊北墙",
+          "location_cm": [
+            275.0,
+            226.0,
+            138.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              830,
+              28,
+              276
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "approach_s",
+      "region": "approach",
+      "label": "前廊近侧墙",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "前廊南墙",
+          "location_cm": [
+            275.0,
+            -191.0,
+            138.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              830,
+              28,
+              276
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "entry_portal",
+      "region": "junction",
+      "label": "主入口门洞",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "墙段 1",
+          "location_cm": [
+            690,
+            -311.5,
+            267.5
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              317,
+              535
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "wall_2",
+          "label": "墙段 2",
+          "location_cm": [
+            690,
+            311.5,
+            267.5
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              317,
+              535
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "head",
+          "label": "门洞上方封墙",
+          "location_cm": [
+            690.0,
+            0.0,
+            405.5
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              306,
+              259
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "junction_s",
+      "region": "junction",
+      "label": "分流厅近侧墙",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "墙段 1",
+          "location_cm": [
+            1280.0,
+            -456,
+            267.5
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              1180,
+              28,
+              535
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "junction_n",
+      "region": "junction",
+      "label": "分流厅北墙与登高口",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "north_head",
+          "label": "分流厅北侧外墙上段",
+          "location_cm": [955, 460, 372.5],
+          "shape": {"kind": "box", "size_cm": [530, 28, 325]},
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "wall_1",
+          "label": "墙段 1",
+          "location_cm": [
+            967.5,
+            460,
+            105.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              555,
+              28,
+              210
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "wall_2",
+          "label": "墙段 2",
+          "location_cm": [
+            1690.0,
+            460,
+            105.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              360,
+              28,
+              210
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "baffle_entry",
+      "region": "baffle",
+      "label": "折流窄廊入口",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "墙段 1",
+          "location_cm": [
+            1870,
+            -302.5,
+            136.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              335,
+              272
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "wall_2",
+          "label": "墙段 2",
+          "location_cm": [
+            1870,
+            302.5,
+            136.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              335,
+              272
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "upper",
+          "label": "高低顶交接封墙",
+          "location_cm": [
+            1870.0,
+            0.0,
+            403.5
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              940,
+              263
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "baffle_n",
+      "region": "baffle",
+      "label": "折廊背墙",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "墙段 1",
+          "location_cm": [
+            2220.0,
+            301,
+            136.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              700,
+              28,
+              272
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "baffle_s",
+      "region": "baffle",
+      "label": "折廊近侧墙",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "墙段 1",
+          "location_cm": [
+            2220.0,
+            -301,
+            136.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              700,
+              28,
+              272
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "lower_baffle",
+      "region": "baffle",
+      "label": "折流下侧隔墙",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "迫使动线缓转，阻断进入廊道时直看终点。",
+      "components": [
+        {
+          "id": "body",
+          "label": "折流下侧隔墙",
+          "location_cm": [
+            2327.5,
+            -144,
+            133
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              165,
+              312,
+              266
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "upper_baffle",
+      "region": "baffle",
+      "label": "折流上侧隔墙",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "与另一片隔墙错位，保持持续净空。",
+      "components": [
+        {
+          "id": "body",
+          "label": "折流上侧隔墙",
+          "location_cm": [
+            2017.5,
+            223.5,
+            133.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              155,
+              153,
+              266
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "pump_entry",
+      "region": "pump",
+      "label": "泵房主门洞",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "墙段 1",
+          "location_cm": [
+            2570,
+            -289.5,
+            390.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              541,
+              780
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "wall_2",
+          "label": "墙段 2",
+          "location_cm": [
+            2570,
+            372.5,
+            390.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              255,
+              780
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "upper",
+          "label": "泵房入口高位封墙",
+          "location_cm": [
+            2570.0,
+            113.0,
+            526.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              264,
+              508
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "pump_s",
+      "region": "pump",
+      "label": "泵房近侧墙",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "墙段 1",
+          "location_cm": [
+            3250.0,
+            -546,
+            390.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              1360,
+              28,
+              780
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "pump_e",
+      "region": "pump",
+      "label": "泵房端墙",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "墙段 1",
+          "location_cm": [
+            3916,
+            -30.0,
+            390.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              1060,
+              780
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "pump_n",
+      "region": "pump",
+      "label": "泵房北侧边界",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "楼梯西侧墙",
+          "location_cm": [
+            2985.0,
+            490.0,
+            180.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              830,
+              28,
+              360
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "wall_2",
+          "label": "楼梯东侧墙",
+          "location_cm": [
+            3815.0,
+            490.0,
+            180.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              230,
+              28,
+              360
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "lintel",
+          "label": "瞭望带上过梁",
+          "location_cm": [
+            3250,
+            490,
+            717.5
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              1360,
+              28,
+              125
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "gallery_n",
+      "region": "gallery",
+      "label": "巡检台背侧栏板",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "上层外侧实墙",
+          "location_cm": [
+            3305.0,
+            1106.0,
+            390.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              1250,
+              28,
+              780
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "gallery_e",
+      "region": "gallery",
+      "label": "巡检台端部栏板",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "泵房东侧上层端墙",
+          "location_cm": [
+            3916.0,
+            810.0,
+            390.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              620,
+              780
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "gallery_s",
+      "region": "gallery",
+      "label": "巡检台观察低栏",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "上层回梯西护墙",
+          "location_cm": [
+            3040.0,
+            520.0,
+            415.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              720,
+              28,
+              110
+            ]
+          },
+          "color_hex": "#CF9F4F"
+        },
+        {
+          "id": "wall_2",
+          "label": "上层回梯东护墙",
+          "location_cm": [
+            3815.0,
+            520.0,
+            415.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              230,
+              28,
+              110
+            ]
+          },
+          "color_hex": "#CF9F4F"
+        }
+      ]
+    },
+    {
+      "id": "ramp_n",
+      "region": "ascent",
+      "label": "坡廊外侧引导墙",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "控制空间边界、视线与通行开口。",
+      "components": [
+        {
+          "id": "wall_1",
+          "label": "贴坡外墙",
+          "location_cm": [
+            1950.0,
+            1026.0,
+            350.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              1460,
+              28,
+              700
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "inlet_basin",
+      "region": "junction",
+      "label": "明水池与溢流标记",
+      "role": "landmark",
+      "location_cm": [
+        975,
+        265,
+        0
+      ],
+      "intent": "入口可辨认的地标。",
+      "components": [
+        {
+          "id": "plinth",
+          "label": "池体基座",
+          "location_cm": [
+            0,
+            0,
+            36
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              430,
+              228,
+              72
+            ]
+          },
+          "color_hex": "#397C96"
+        },
+        {
+          "id": "waterline",
+          "label": "池体内体量",
+          "location_cm": [
+            0,
+            0,
+            77
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              380,
+              190,
+              10
+            ]
+          },
+          "color_hex": "#397C96"
+        },
+        {
+          "id": "column_a",
+          "label": "溢流架左立柱",
+          "location_cm": [
+            -122,
+            20,
+            165
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              36,
+              42,
+              180
+            ]
+          },
+          "color_hex": "#397C96"
+        },
+        {
+          "id": "column_b",
+          "label": "溢流架右立柱",
+          "location_cm": [
+            122,
+            20,
+            165
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              36,
+              42,
+              180
+            ]
+          },
+          "color_hex": "#397C96"
+        },
+        {
+          "id": "beam",
+          "label": "溢流架顶梁",
+          "location_cm": [
+            0,
+            20,
+            265
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              290,
+              54,
+              30
+            ]
+          },
+          "color_hex": "#397C96"
+        }
+      ]
+    },
+    {
+      "id": "filter_island",
+      "region": "junction",
+      "label": "过滤格栅台",
+      "role": "furniture",
+      "location_cm": [
+        1450,
+        -281,
+        0
+      ],
+      "intent": "与北侧水池错开，划出可通行的主轴。",
+      "components": [
+        {
+          "id": "base",
+          "label": "格栅基座",
+          "location_cm": [
+            0,
+            0,
+            41
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              410,
+              228,
+              82
+            ]
+          },
+          "color_hex": "#687986"
+        },
+        {
+          "id": "fin_a",
+          "label": "粗格栅框",
+          "location_cm": [
+            -110,
+            0,
+            113
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              132,
+              180,
+              62
+            ]
+          },
+          "color_hex": "#687986"
+        },
+        {
+          "id": "fin_b",
+          "label": "粗格栅框",
+          "location_cm": [
+            88,
+            0,
+            113
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              126,
+              180,
+              62
+            ]
+          },
+          "color_hex": "#687986"
+        }
+      ]
+    },
+    {
+      "id": "pump_machine",
+      "region": "pump",
+      "label": "主泵组",
+      "role": "landmark",
+      "location_cm": [
+        3130,
+        234,
+        0
+      ],
+      "intent": "沿泵轴分别读出吸入口、蜗壳、联轴护罩与电机，上方立管形成识别轮廓。",
+      "components": [
+        {
+          "id": "bed",
+          "label": "灌浆设备底座",
+          "location_cm": [
+            3.5,
+            0.0,
+            14.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              463,
+              248,
+              28
+            ]
+          },
+          "color_hex": "#5E707D"
+        },
+        {
+          "id": "skid",
+          "label": "钢制安装底盘",
+          "location_cm": [
+            1.0,
+            0.0,
+            35.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              428,
+              202,
+              14
+            ]
+          },
+          "color_hex": "#394A55"
+        },
+        {
+          "id": "pump_foot",
+          "label": "蜗壳支脚",
+          "location_cm": [
+            -99.5,
+            -0.5,
+            60.5
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              93,
+              109,
+              37
+            ]
+          },
+          "color_hex": "#397C96"
+        },
+        {
+          "id": "motor_foot",
+          "label": "电机支座",
+          "location_cm": [
+            141.5,
+            0.0,
+            58.5
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              113,
+              96,
+              33
+            ]
+          },
+          "color_hex": "#5E707D"
+        },
+        {
+          "id": "body",
+          "label": "渐扩蜗壳与切向出口肩",
+          "location_cm": [
+            -54,
+            0,
+            120
+          ],
+          "shape": {
+            "kind": "profile_loft",
+            "sections": [
+              {
+                "z_cm": 0,
+                "outline_cm": [
+                  [
+                    -57.72,
+                    -35.1
+                  ],
+                  [
+                    -60.06,
+                    -15.6
+                  ],
+                  [
+                    -53.04,
+                    20.28
+                  ],
+                  [
+                    -36.66,
+                    40.56
+                  ],
+                  [
+                    -6.24,
+                    52.26
+                  ],
+                  [
+                    23.4,
+                    52.26
+                  ],
+                  [
+                    45.24,
+                    38.22
+                  ],
+                  [
+                    90.48,
+                    36.66
+                  ],
+                  [
+                    90.48,
+                    0.78
+                  ],
+                  [
+                    53.82,
+                    -8.58
+                  ],
+                  [
+                    39.78,
+                    -42.12
+                  ],
+                  [
+                    18.72,
+                    -61.62
+                  ],
+                  [
+                    -12.48,
+                    -67.86
+                  ],
+                  [
+                    -39.0,
+                    -57.72
+                  ]
+                ]
+              },
+              {
+                "z_cm": 11,
+                "outline_cm": [
+                  [
+                    -74,
+                    -45
+                  ],
+                  [
+                    -77,
+                    -20
+                  ],
+                  [
+                    -68,
+                    26
+                  ],
+                  [
+                    -47,
+                    52
+                  ],
+                  [
+                    -8,
+                    67
+                  ],
+                  [
+                    30,
+                    67
+                  ],
+                  [
+                    58,
+                    49
+                  ],
+                  [
+                    116,
+                    47
+                  ],
+                  [
+                    116,
+                    1
+                  ],
+                  [
+                    69,
+                    -11
+                  ],
+                  [
+                    51,
+                    -54
+                  ],
+                  [
+                    24,
+                    -79
+                  ],
+                  [
+                    -16,
+                    -87
+                  ],
+                  [
+                    -50,
+                    -74
+                  ]
+                ]
+              },
+              {
+                "z_cm": 73,
+                "outline_cm": [
+                  [
+                    -74,
+                    -45
+                  ],
+                  [
+                    -77,
+                    -20
+                  ],
+                  [
+                    -68,
+                    26
+                  ],
+                  [
+                    -47,
+                    52
+                  ],
+                  [
+                    -8,
+                    67
+                  ],
+                  [
+                    30,
+                    67
+                  ],
+                  [
+                    58,
+                    49
+                  ],
+                  [
+                    116,
+                    47
+                  ],
+                  [
+                    116,
+                    1
+                  ],
+                  [
+                    69,
+                    -11
+                  ],
+                  [
+                    51,
+                    -54
+                  ],
+                  [
+                    24,
+                    -79
+                  ],
+                  [
+                    -16,
+                    -87
+                  ],
+                  [
+                    -50,
+                    -74
+                  ]
+                ]
+              },
+              {
+                "z_cm": 84,
+                "outline_cm": [
+                  [
+                    -62.16,
+                    -37.8
+                  ],
+                  [
+                    -64.68,
+                    -16.8
+                  ],
+                  [
+                    -57.12,
+                    21.84
+                  ],
+                  [
+                    -39.48,
+                    43.68
+                  ],
+                  [
+                    -6.72,
+                    56.28
+                  ],
+                  [
+                    25.2,
+                    56.28
+                  ],
+                  [
+                    48.72,
+                    41.16
+                  ],
+                  [
+                    97.44,
+                    39.48
+                  ],
+                  [
+                    97.44,
+                    0.84
+                  ],
+                  [
+                    57.96,
+                    -9.24
+                  ],
+                  [
+                    42.84,
+                    -45.36
+                  ],
+                  [
+                    20.16,
+                    -66.36
+                  ],
+                  [
+                    -13.44,
+                    -73.08
+                  ],
+                  [
+                    -42.0,
+                    -62.16
+                  ]
+                ]
+              }
+            ]
+          },
+          "pitch_deg": 90,
+          "color_hex": "#397C96"
+        },
+        {
+          "id": "suction",
+          "label": "轴向吸入口短管",
+          "location_cm": [
+            -138,
+            0,
+            120
+          ],
+          "shape": {
+            "kind": "extrusion",
+            "outline_cm": [
+              [
+                47.0,
+                0.0
+              ],
+              [
+                44.6997,
+                14.5238
+              ],
+              [
+                38.0238,
+                27.6259
+              ],
+              [
+                27.6259,
+                38.0238
+              ],
+              [
+                14.5238,
+                44.6997
+              ],
+              [
+                0.0,
+                47.0
+              ],
+              [
+                -14.5238,
+                44.6997
+              ],
+              [
+                -27.6259,
+                38.0238
+              ],
+              [
+                -38.0238,
+                27.6259
+              ],
+              [
+                -44.6997,
+                14.5238
+              ],
+              [
+                -47.0,
+                0.0
+              ],
+              [
+                -44.6997,
+                -14.5238
+              ],
+              [
+                -38.0238,
+                -27.6259
+              ],
+              [
+                -27.6259,
+                -38.0238
+              ],
+              [
+                -14.5238,
+                -44.6997
+              ],
+              [
+                -0.0,
+                -47.0
+              ],
+              [
+                14.5238,
+                -44.6997
+              ],
+              [
+                27.6259,
+                -38.0238
+              ],
+              [
+                38.0238,
+                -27.6259
+              ],
+              [
+                44.6997,
+                -14.5238
+              ]
+            ],
+            "height_cm": 76,
+            "holes_cm": [
+              [
+                [
+                  35.0,
+                  0.0
+                ],
+                [
+                  33.287,
+                  10.8156
+                ],
+                [
+                  28.3156,
+                  20.5725
+                ],
+                [
+                  20.5725,
+                  28.3156
+                ],
+                [
+                  10.8156,
+                  33.287
+                ],
+                [
+                  0.0,
+                  35.0
+                ],
+                [
+                  -10.8156,
+                  33.287
+                ],
+                [
+                  -20.5725,
+                  28.3156
+                ],
+                [
+                  -28.3156,
+                  20.5725
+                ],
+                [
+                  -33.287,
+                  10.8156
+                ],
+                [
+                  -35.0,
+                  0.0
+                ],
+                [
+                  -33.287,
+                  -10.8156
+                ],
+                [
+                  -28.3156,
+                  -20.5725
+                ],
+                [
+                  -20.5725,
+                  -28.3156
+                ],
+                [
+                  -10.8156,
+                  -33.287
+                ],
+                [
+                  -0.0,
+                  -35.0
+                ],
+                [
+                  10.8156,
+                  -33.287
+                ],
+                [
+                  20.5725,
+                  -28.3156
+                ],
+                [
+                  28.3156,
+                  -20.5725
+                ],
+                [
+                  33.287,
+                  -10.8156
+                ]
+              ]
+            ]
+          },
+          "pitch_deg": 90,
+          "color_hex": "#498D84"
+        },
+        {
+          "id": "suction_flange",
+          "label": "吸入口法兰",
+          "location_cm": [
+            -204,
+            0,
+            120
+          ],
+          "shape": {
+            "kind": "extrusion",
+            "outline_cm": [
+              [
+                63.0,
+                0.0
+              ],
+              [
+                59.9166,
+                19.4681
+              ],
+              [
+                50.9681,
+                37.0305
+              ],
+              [
+                37.0305,
+                50.9681
+              ],
+              [
+                19.4681,
+                59.9166
+              ],
+              [
+                0.0,
+                63.0
+              ],
+              [
+                -19.4681,
+                59.9166
+              ],
+              [
+                -37.0305,
+                50.9681
+              ],
+              [
+                -50.9681,
+                37.0305
+              ],
+              [
+                -59.9166,
+                19.4681
+              ],
+              [
+                -63.0,
+                0.0
+              ],
+              [
+                -59.9166,
+                -19.4681
+              ],
+              [
+                -50.9681,
+                -37.0305
+              ],
+              [
+                -37.0305,
+                -50.9681
+              ],
+              [
+                -19.4681,
+                -59.9166
+              ],
+              [
+                -0.0,
+                -63.0
+              ],
+              [
+                19.4681,
+                -59.9166
+              ],
+              [
+                37.0305,
+                -50.9681
+              ],
+              [
+                50.9681,
+                -37.0305
+              ],
+              [
+                59.9166,
+                -19.4681
+              ]
+            ],
+            "height_cm": 16,
+            "holes_cm": [
+              [
+                [
+                  34.0,
+                  0.0
+                ],
+                [
+                  32.3359,
+                  10.5066
+                ],
+                [
+                  27.5066,
+                  19.9847
+                ],
+                [
+                  19.9847,
+                  27.5066
+                ],
+                [
+                  10.5066,
+                  32.3359
+                ],
+                [
+                  0.0,
+                  34.0
+                ],
+                [
+                  -10.5066,
+                  32.3359
+                ],
+                [
+                  -19.9847,
+                  27.5066
+                ],
+                [
+                  -27.5066,
+                  19.9847
+                ],
+                [
+                  -32.3359,
+                  10.5066
+                ],
+                [
+                  -34.0,
+                  0.0
+                ],
+                [
+                  -32.3359,
+                  -10.5066
+                ],
+                [
+                  -27.5066,
+                  -19.9847
+                ],
+                [
+                  -19.9847,
+                  -27.5066
+                ],
+                [
+                  -10.5066,
+                  -32.3359
+                ],
+                [
+                  -0.0,
+                  -34.0
+                ],
+                [
+                  10.5066,
+                  -32.3359
+                ],
+                [
+                  19.9847,
+                  -27.5066
+                ],
+                [
+                  27.5066,
+                  -19.9847
+                ],
+                [
+                  32.3359,
+                  -10.5066
+                ]
+              ]
+            ]
+          },
+          "pitch_deg": 90,
+          "color_hex": "#A7B9C1"
+        },
+        {
+          "id": "drive_hub",
+          "label": "轴承和传动鼓",
+          "location_cm": [
+            28,
+            0,
+            120
+          ],
+          "shape": {
+            "kind": "extrusion",
+            "outline_cm": [
+              [
+                36.0,
+                0.0
+              ],
+              [
+                34.238,
+                11.1246
+              ],
+              [
+                29.1246,
+                21.1603
+              ],
+              [
+                21.1603,
+                29.1246
+              ],
+              [
+                11.1246,
+                34.238
+              ],
+              [
+                0.0,
+                36.0
+              ],
+              [
+                -11.1246,
+                34.238
+              ],
+              [
+                -21.1603,
+                29.1246
+              ],
+              [
+                -29.1246,
+                21.1603
+              ],
+              [
+                -34.238,
+                11.1246
+              ],
+              [
+                -36.0,
+                0.0
+              ],
+              [
+                -34.238,
+                -11.1246
+              ],
+              [
+                -29.1246,
+                -21.1603
+              ],
+              [
+                -21.1603,
+                -29.1246
+              ],
+              [
+                -11.1246,
+                -34.238
+              ],
+              [
+                -0.0,
+                -36.0
+              ],
+              [
+                11.1246,
+                -34.238
+              ],
+              [
+                21.1603,
+                -29.1246
+              ],
+              [
+                29.1246,
+                -21.1603
+              ],
+              [
+                34.238,
+                -11.1246
+              ]
+            ],
+            "height_cm": 87
+          },
+          "pitch_deg": 90,
+          "color_hex": "#5E707D"
+        },
+        {
+          "id": "coupling",
+          "label": "琥珀色联轴器护罩",
+          "location_cm": [
+            84,
+            0,
+            120
+          ],
+          "shape": {
+            "kind": "profile_loft",
+            "sections": [
+              {
+                "z_cm": 0,
+                "outline_cm": [
+                  [
+                    38.0,
+                    0.0
+                  ],
+                  [
+                    32.909,
+                    19.0
+                  ],
+                  [
+                    19.0,
+                    32.909
+                  ],
+                  [
+                    0.0,
+                    38.0
+                  ],
+                  [
+                    -19.0,
+                    32.909
+                  ],
+                  [
+                    -32.909,
+                    19.0
+                  ],
+                  [
+                    -38.0,
+                    0.0
+                  ],
+                  [
+                    -32.909,
+                    -19.0
+                  ],
+                  [
+                    -19.0,
+                    -32.909
+                  ],
+                  [
+                    -0.0,
+                    -38.0
+                  ],
+                  [
+                    19.0,
+                    -32.909
+                  ],
+                  [
+                    32.909,
+                    -19.0
+                  ]
+                ]
+              },
+              {
+                "z_cm": 11,
+                "outline_cm": [
+                  [
+                    49.0,
+                    0.0
+                  ],
+                  [
+                    42.4352,
+                    24.5
+                  ],
+                  [
+                    24.5,
+                    42.4352
+                  ],
+                  [
+                    0.0,
+                    49.0
+                  ],
+                  [
+                    -24.5,
+                    42.4352
+                  ],
+                  [
+                    -42.4352,
+                    24.5
+                  ],
+                  [
+                    -49.0,
+                    0.0
+                  ],
+                  [
+                    -42.4352,
+                    -24.5
+                  ],
+                  [
+                    -24.5,
+                    -42.4352
+                  ],
+                  [
+                    -0.0,
+                    -49.0
+                  ],
+                  [
+                    24.5,
+                    -42.4352
+                  ],
+                  [
+                    42.4352,
+                    -24.5
+                  ]
+                ]
+              },
+              {
+                "z_cm": 48,
+                "outline_cm": [
+                  [
+                    49.0,
+                    0.0
+                  ],
+                  [
+                    42.4352,
+                    24.5
+                  ],
+                  [
+                    24.5,
+                    42.4352
+                  ],
+                  [
+                    0.0,
+                    49.0
+                  ],
+                  [
+                    -24.5,
+                    42.4352
+                  ],
+                  [
+                    -42.4352,
+                    24.5
+                  ],
+                  [
+                    -49.0,
+                    0.0
+                  ],
+                  [
+                    -42.4352,
+                    -24.5
+                  ],
+                  [
+                    -24.5,
+                    -42.4352
+                  ],
+                  [
+                    -0.0,
+                    -49.0
+                  ],
+                  [
+                    24.5,
+                    -42.4352
+                  ],
+                  [
+                    42.4352,
+                    -24.5
+                  ]
+                ]
+              },
+              {
+                "z_cm": 59,
+                "outline_cm": [
+                  [
+                    38.0,
+                    0.0
+                  ],
+                  [
+                    32.909,
+                    19.0
+                  ],
+                  [
+                    19.0,
+                    32.909
+                  ],
+                  [
+                    0.0,
+                    38.0
+                  ],
+                  [
+                    -19.0,
+                    32.909
+                  ],
+                  [
+                    -32.909,
+                    19.0
+                  ],
+                  [
+                    -38.0,
+                    0.0
+                  ],
+                  [
+                    -32.909,
+                    -19.0
+                  ],
+                  [
+                    -19.0,
+                    -32.909
+                  ],
+                  [
+                    -0.0,
+                    -38.0
+                  ],
+                  [
+                    19.0,
+                    -32.909
+                  ],
+                  [
+                    32.909,
+                    -19.0
+                  ]
+                ]
+              }
+            ]
+          },
+          "pitch_deg": 90,
+          "color_hex": "#CF9F4F"
+        },
+        {
+          "id": "motor",
+          "label": "带尾盖的电机壳体",
+          "location_cm": [
+            225,
+            0,
+            119
+          ],
+          "shape": {
+            "kind": "profile_loft",
+            "sections": [
+              {
+                "z_cm": 0,
+                "outline_cm": [
+                  [
+                    48.0,
+                    0.0
+                  ],
+                  [
+                    45.6507,
+                    14.8328
+                  ],
+                  [
+                    38.8328,
+                    28.2137
+                  ],
+                  [
+                    28.2137,
+                    38.8328
+                  ],
+                  [
+                    14.8328,
+                    45.6507
+                  ],
+                  [
+                    0.0,
+                    48.0
+                  ],
+                  [
+                    -14.8328,
+                    45.6507
+                  ],
+                  [
+                    -28.2137,
+                    38.8328
+                  ],
+                  [
+                    -38.8328,
+                    28.2137
+                  ],
+                  [
+                    -45.6507,
+                    14.8328
+                  ],
+                  [
+                    -48.0,
+                    0.0
+                  ],
+                  [
+                    -45.6507,
+                    -14.8328
+                  ],
+                  [
+                    -38.8328,
+                    -28.2137
+                  ],
+                  [
+                    -28.2137,
+                    -38.8328
+                  ],
+                  [
+                    -14.8328,
+                    -45.6507
+                  ],
+                  [
+                    -0.0,
+                    -48.0
+                  ],
+                  [
+                    14.8328,
+                    -45.6507
+                  ],
+                  [
+                    28.2137,
+                    -38.8328
+                  ],
+                  [
+                    38.8328,
+                    -28.2137
+                  ],
+                  [
+                    45.6507,
+                    -14.8328
+                  ]
+                ]
+              },
+              {
+                "z_cm": 10,
+                "outline_cm": [
+                  [
+                    59.0,
+                    0.0
+                  ],
+                  [
+                    56.1123,
+                    18.232
+                  ],
+                  [
+                    47.732,
+                    34.6793
+                  ],
+                  [
+                    34.6793,
+                    47.732
+                  ],
+                  [
+                    18.232,
+                    56.1123
+                  ],
+                  [
+                    0.0,
+                    59.0
+                  ],
+                  [
+                    -18.232,
+                    56.1123
+                  ],
+                  [
+                    -34.6793,
+                    47.732
+                  ],
+                  [
+                    -47.732,
+                    34.6793
+                  ],
+                  [
+                    -56.1123,
+                    18.232
+                  ],
+                  [
+                    -59.0,
+                    0.0
+                  ],
+                  [
+                    -56.1123,
+                    -18.232
+                  ],
+                  [
+                    -47.732,
+                    -34.6793
+                  ],
+                  [
+                    -34.6793,
+                    -47.732
+                  ],
+                  [
+                    -18.232,
+                    -56.1123
+                  ],
+                  [
+                    -0.0,
+                    -59.0
+                  ],
+                  [
+                    18.232,
+                    -56.1123
+                  ],
+                  [
+                    34.6793,
+                    -47.732
+                  ],
+                  [
+                    47.732,
+                    -34.6793
+                  ],
+                  [
+                    56.1123,
+                    -18.232
+                  ]
+                ]
+              },
+              {
+                "z_cm": 136,
+                "outline_cm": [
+                  [
+                    59.0,
+                    0.0
+                  ],
+                  [
+                    56.1123,
+                    18.232
+                  ],
+                  [
+                    47.732,
+                    34.6793
+                  ],
+                  [
+                    34.6793,
+                    47.732
+                  ],
+                  [
+                    18.232,
+                    56.1123
+                  ],
+                  [
+                    0.0,
+                    59.0
+                  ],
+                  [
+                    -18.232,
+                    56.1123
+                  ],
+                  [
+                    -34.6793,
+                    47.732
+                  ],
+                  [
+                    -47.732,
+                    34.6793
+                  ],
+                  [
+                    -56.1123,
+                    18.232
+                  ],
+                  [
+                    -59.0,
+                    0.0
+                  ],
+                  [
+                    -56.1123,
+                    -18.232
+                  ],
+                  [
+                    -47.732,
+                    -34.6793
+                  ],
+                  [
+                    -34.6793,
+                    -47.732
+                  ],
+                  [
+                    -18.232,
+                    -56.1123
+                  ],
+                  [
+                    -0.0,
+                    -59.0
+                  ],
+                  [
+                    18.232,
+                    -56.1123
+                  ],
+                  [
+                    34.6793,
+                    -47.732
+                  ],
+                  [
+                    47.732,
+                    -34.6793
+                  ],
+                  [
+                    56.1123,
+                    -18.232
+                  ]
+                ]
+              },
+              {
+                "z_cm": 149,
+                "outline_cm": [
+                  [
+                    49.0,
+                    0.0
+                  ],
+                  [
+                    46.6018,
+                    15.1418
+                  ],
+                  [
+                    39.6418,
+                    28.8015
+                  ],
+                  [
+                    28.8015,
+                    39.6418
+                  ],
+                  [
+                    15.1418,
+                    46.6018
+                  ],
+                  [
+                    0.0,
+                    49.0
+                  ],
+                  [
+                    -15.1418,
+                    46.6018
+                  ],
+                  [
+                    -28.8015,
+                    39.6418
+                  ],
+                  [
+                    -39.6418,
+                    28.8015
+                  ],
+                  [
+                    -46.6018,
+                    15.1418
+                  ],
+                  [
+                    -49.0,
+                    0.0
+                  ],
+                  [
+                    -46.6018,
+                    -15.1418
+                  ],
+                  [
+                    -39.6418,
+                    -28.8015
+                  ],
+                  [
+                    -28.8015,
+                    -39.6418
+                  ],
+                  [
+                    -15.1418,
+                    -46.6018
+                  ],
+                  [
+                    -0.0,
+                    -49.0
+                  ],
+                  [
+                    15.1418,
+                    -46.6018
+                  ],
+                  [
+                    28.8015,
+                    -39.6418
+                  ],
+                  [
+                    39.6418,
+                    -28.8015
+                  ],
+                  [
+                    46.6018,
+                    -15.1418
+                  ]
+                ]
+              }
+            ]
+          },
+          "pitch_deg": 90,
+          "color_hex": "#397C96"
+        },
+        {
+          "id": "terminal",
+          "label": "电机接线盒",
+          "location_cm": [
+            153.5,
+            3.0,
+            189.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              63,
+              56,
+              30
+            ]
+          },
+          "color_hex": "#5E707D"
+        },
+        {
+          "id": "upper",
+          "label": "切向出水弯管",
+          "location_cm": [
+            -97,
+            22,
+            222
+          ],
+          "shape": {
+            "kind": "tube_sweep",
+            "path_cm": [
+              [
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                110
+              ],
+              [
+                0,
+                82,
+                192
+              ]
+            ],
+            "outer_radius_cm": 32,
+            "inner_radius_cm": 24,
+            "sides": 20
+          },
+          "color_hex": "#498D84"
+        },
+        {
+          "id": "outlet_flange",
+          "label": "出水立管检修法兰",
+          "location_cm": [
+            -97,
+            22,
+            259
+          ],
+          "shape": {
+            "kind": "extrusion",
+            "outline_cm": [
+              [
+                49.0,
+                0.0
+              ],
+              [
+                46.6018,
+                15.1418
+              ],
+              [
+                39.6418,
+                28.8015
+              ],
+              [
+                28.8015,
+                39.6418
+              ],
+              [
+                15.1418,
+                46.6018
+              ],
+              [
+                0.0,
+                49.0
+              ],
+              [
+                -15.1418,
+                46.6018
+              ],
+              [
+                -28.8015,
+                39.6418
+              ],
+              [
+                -39.6418,
+                28.8015
+              ],
+              [
+                -46.6018,
+                15.1418
+              ],
+              [
+                -49.0,
+                0.0
+              ],
+              [
+                -46.6018,
+                -15.1418
+              ],
+              [
+                -39.6418,
+                -28.8015
+              ],
+              [
+                -28.8015,
+                -39.6418
+              ],
+              [
+                -15.1418,
+                -46.6018
+              ],
+              [
+                -0.0,
+                -49.0
+              ],
+              [
+                15.1418,
+                -46.6018
+              ],
+              [
+                28.8015,
+                -39.6418
+              ],
+              [
+                39.6418,
+                -28.8015
+              ],
+              [
+                46.6018,
+                -15.1418
+              ]
+            ],
+            "height_cm": 14,
+            "holes_cm": [
+              [
+                [
+                  24.0,
+                  0.0
+                ],
+                [
+                  22.8254,
+                  7.4164
+                ],
+                [
+                  19.4164,
+                  14.1068
+                ],
+                [
+                  14.1068,
+                  19.4164
+                ],
+                [
+                  7.4164,
+                  22.8254
+                ],
+                [
+                  0.0,
+                  24.0
+                ],
+                [
+                  -7.4164,
+                  22.8254
+                ],
+                [
+                  -14.1068,
+                  19.4164
+                ],
+                [
+                  -19.4164,
+                  14.1068
+                ],
+                [
+                  -22.8254,
+                  7.4164
+                ],
+                [
+                  -24.0,
+                  0.0
+                ],
+                [
+                  -22.8254,
+                  -7.4164
+                ],
+                [
+                  -19.4164,
+                  -14.1068
+                ],
+                [
+                  -14.1068,
+                  -19.4164
+                ],
+                [
+                  -7.4164,
+                  -22.8254
+                ],
+                [
+                  -0.0,
+                  -24.0
+                ],
+                [
+                  7.4164,
+                  -22.8254
+                ],
+                [
+                  14.1068,
+                  -19.4164
+                ],
+                [
+                  19.4164,
+                  -14.1068
+                ],
+                [
+                  22.8254,
+                  -7.4164
+                ]
+              ]
+            ]
+          },
+          "color_hex": "#A7B9C1"
+        },
+        {
+          "id": "indicator",
+          "label": "泵组识别牌",
+          "location_cm": [
+            -83.0,
+            -81.0,
+            150.5
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              34,
+              10,
+              31
+            ]
+          },
+          "color_hex": "#CF9F4F"
+        },
+        {
+          "id": "motor_fin_1",
+          "label": "电机散热筋 1",
+          "location_cm": [
+            112,
+            0,
+            119
+          ],
+          "shape": {
+            "kind": "extrusion",
+            "outline_cm": [
+              [
+                65.0,
+                0.0
+              ],
+              [
+                60.0522,
+                24.8744
+              ],
+              [
+                45.9619,
+                45.9619
+              ],
+              [
+                24.8744,
+                60.0522
+              ],
+              [
+                0.0,
+                65.0
+              ],
+              [
+                -24.8744,
+                60.0522
+              ],
+              [
+                -45.9619,
+                45.9619
+              ],
+              [
+                -60.0522,
+                24.8744
+              ],
+              [
+                -65.0,
+                0.0
+              ],
+              [
+                -60.0522,
+                -24.8744
+              ],
+              [
+                -45.9619,
+                -45.9619
+              ],
+              [
+                -24.8744,
+                -60.0522
+              ],
+              [
+                -0.0,
+                -65.0
+              ],
+              [
+                24.8744,
+                -60.0522
+              ],
+              [
+                45.9619,
+                -45.9619
+              ],
+              [
+                60.0522,
+                -24.8744
+              ]
+            ],
+            "height_cm": 5,
+            "holes_cm": [
+              [
+                [
+                  52.0,
+                  0.0
+                ],
+                [
+                  48.0417,
+                  19.8995
+                ],
+                [
+                  36.7696,
+                  36.7696
+                ],
+                [
+                  19.8995,
+                  48.0417
+                ],
+                [
+                  0.0,
+                  52.0
+                ],
+                [
+                  -19.8995,
+                  48.0417
+                ],
+                [
+                  -36.7696,
+                  36.7696
+                ],
+                [
+                  -48.0417,
+                  19.8995
+                ],
+                [
+                  -52.0,
+                  0.0
+                ],
+                [
+                  -48.0417,
+                  -19.8995
+                ],
+                [
+                  -36.7696,
+                  -36.7696
+                ],
+                [
+                  -19.8995,
+                  -48.0417
+                ],
+                [
+                  -0.0,
+                  -52.0
+                ],
+                [
+                  19.8995,
+                  -48.0417
+                ],
+                [
+                  36.7696,
+                  -36.7696
+                ],
+                [
+                  48.0417,
+                  -19.8995
+                ]
+              ]
+            ]
+          },
+          "pitch_deg": 90,
+          "color_hex": "#5E707D"
+        },
+        {
+          "id": "motor_fin_2",
+          "label": "电机散热筋 2",
+          "location_cm": [
+            129,
+            0,
+            119
+          ],
+          "shape": {
+            "kind": "extrusion",
+            "outline_cm": [
+              [
+                65.0,
+                0.0
+              ],
+              [
+                60.0522,
+                24.8744
+              ],
+              [
+                45.9619,
+                45.9619
+              ],
+              [
+                24.8744,
+                60.0522
+              ],
+              [
+                0.0,
+                65.0
+              ],
+              [
+                -24.8744,
+                60.0522
+              ],
+              [
+                -45.9619,
+                45.9619
+              ],
+              [
+                -60.0522,
+                24.8744
+              ],
+              [
+                -65.0,
+                0.0
+              ],
+              [
+                -60.0522,
+                -24.8744
+              ],
+              [
+                -45.9619,
+                -45.9619
+              ],
+              [
+                -24.8744,
+                -60.0522
+              ],
+              [
+                -0.0,
+                -65.0
+              ],
+              [
+                24.8744,
+                -60.0522
+              ],
+              [
+                45.9619,
+                -45.9619
+              ],
+              [
+                60.0522,
+                -24.8744
+              ]
+            ],
+            "height_cm": 5,
+            "holes_cm": [
+              [
+                [
+                  52.0,
+                  0.0
+                ],
+                [
+                  48.0417,
+                  19.8995
+                ],
+                [
+                  36.7696,
+                  36.7696
+                ],
+                [
+                  19.8995,
+                  48.0417
+                ],
+                [
+                  0.0,
+                  52.0
+                ],
+                [
+                  -19.8995,
+                  48.0417
+                ],
+                [
+                  -36.7696,
+                  36.7696
+                ],
+                [
+                  -48.0417,
+                  19.8995
+                ],
+                [
+                  -52.0,
+                  0.0
+                ],
+                [
+                  -48.0417,
+                  -19.8995
+                ],
+                [
+                  -36.7696,
+                  -36.7696
+                ],
+                [
+                  -19.8995,
+                  -48.0417
+                ],
+                [
+                  -0.0,
+                  -52.0
+                ],
+                [
+                  19.8995,
+                  -48.0417
+                ],
+                [
+                  36.7696,
+                  -36.7696
+                ],
+                [
+                  48.0417,
+                  -19.8995
+                ]
+              ]
+            ]
+          },
+          "pitch_deg": 90,
+          "color_hex": "#5E707D"
+        },
+        {
+          "id": "motor_fin_3",
+          "label": "电机散热筋 3",
+          "location_cm": [
+            146,
+            0,
+            119
+          ],
+          "shape": {
+            "kind": "extrusion",
+            "outline_cm": [
+              [
+                65.0,
+                0.0
+              ],
+              [
+                60.0522,
+                24.8744
+              ],
+              [
+                45.9619,
+                45.9619
+              ],
+              [
+                24.8744,
+                60.0522
+              ],
+              [
+                0.0,
+                65.0
+              ],
+              [
+                -24.8744,
+                60.0522
+              ],
+              [
+                -45.9619,
+                45.9619
+              ],
+              [
+                -60.0522,
+                24.8744
+              ],
+              [
+                -65.0,
+                0.0
+              ],
+              [
+                -60.0522,
+                -24.8744
+              ],
+              [
+                -45.9619,
+                -45.9619
+              ],
+              [
+                -24.8744,
+                -60.0522
+              ],
+              [
+                -0.0,
+                -65.0
+              ],
+              [
+                24.8744,
+                -60.0522
+              ],
+              [
+                45.9619,
+                -45.9619
+              ],
+              [
+                60.0522,
+                -24.8744
+              ]
+            ],
+            "height_cm": 5,
+            "holes_cm": [
+              [
+                [
+                  52.0,
+                  0.0
+                ],
+                [
+                  48.0417,
+                  19.8995
+                ],
+                [
+                  36.7696,
+                  36.7696
+                ],
+                [
+                  19.8995,
+                  48.0417
+                ],
+                [
+                  0.0,
+                  52.0
+                ],
+                [
+                  -19.8995,
+                  48.0417
+                ],
+                [
+                  -36.7696,
+                  36.7696
+                ],
+                [
+                  -48.0417,
+                  19.8995
+                ],
+                [
+                  -52.0,
+                  0.0
+                ],
+                [
+                  -48.0417,
+                  -19.8995
+                ],
+                [
+                  -36.7696,
+                  -36.7696
+                ],
+                [
+                  -19.8995,
+                  -48.0417
+                ],
+                [
+                  -0.0,
+                  -52.0
+                ],
+                [
+                  19.8995,
+                  -48.0417
+                ],
+                [
+                  36.7696,
+                  -36.7696
+                ],
+                [
+                  48.0417,
+                  -19.8995
+                ]
+              ]
+            ]
+          },
+          "pitch_deg": 90,
+          "color_hex": "#5E707D"
+        },
+        {
+          "id": "motor_fin_4",
+          "label": "电机散热筋 4",
+          "location_cm": [
+            163,
+            0,
+            119
+          ],
+          "shape": {
+            "kind": "extrusion",
+            "outline_cm": [
+              [
+                65.0,
+                0.0
+              ],
+              [
+                60.0522,
+                24.8744
+              ],
+              [
+                45.9619,
+                45.9619
+              ],
+              [
+                24.8744,
+                60.0522
+              ],
+              [
+                0.0,
+                65.0
+              ],
+              [
+                -24.8744,
+                60.0522
+              ],
+              [
+                -45.9619,
+                45.9619
+              ],
+              [
+                -60.0522,
+                24.8744
+              ],
+              [
+                -65.0,
+                0.0
+              ],
+              [
+                -60.0522,
+                -24.8744
+              ],
+              [
+                -45.9619,
+                -45.9619
+              ],
+              [
+                -24.8744,
+                -60.0522
+              ],
+              [
+                -0.0,
+                -65.0
+              ],
+              [
+                24.8744,
+                -60.0522
+              ],
+              [
+                45.9619,
+                -45.9619
+              ],
+              [
+                60.0522,
+                -24.8744
+              ]
+            ],
+            "height_cm": 5,
+            "holes_cm": [
+              [
+                [
+                  52.0,
+                  0.0
+                ],
+                [
+                  48.0417,
+                  19.8995
+                ],
+                [
+                  36.7696,
+                  36.7696
+                ],
+                [
+                  19.8995,
+                  48.0417
+                ],
+                [
+                  0.0,
+                  52.0
+                ],
+                [
+                  -19.8995,
+                  48.0417
+                ],
+                [
+                  -36.7696,
+                  36.7696
+                ],
+                [
+                  -48.0417,
+                  19.8995
+                ],
+                [
+                  -52.0,
+                  0.0
+                ],
+                [
+                  -48.0417,
+                  -19.8995
+                ],
+                [
+                  -36.7696,
+                  -36.7696
+                ],
+                [
+                  -19.8995,
+                  -48.0417
+                ],
+                [
+                  -0.0,
+                  -52.0
+                ],
+                [
+                  19.8995,
+                  -48.0417
+                ],
+                [
+                  36.7696,
+                  -36.7696
+                ],
+                [
+                  48.0417,
+                  -19.8995
+                ]
+              ]
+            ]
+          },
+          "pitch_deg": 90,
+          "color_hex": "#5E707D"
+        },
+        {
+          "id": "motor_fin_5",
+          "label": "电机散热筋 5",
+          "location_cm": [
+            180,
+            0,
+            119
+          ],
+          "shape": {
+            "kind": "extrusion",
+            "outline_cm": [
+              [
+                65.0,
+                0.0
+              ],
+              [
+                60.0522,
+                24.8744
+              ],
+              [
+                45.9619,
+                45.9619
+              ],
+              [
+                24.8744,
+                60.0522
+              ],
+              [
+                0.0,
+                65.0
+              ],
+              [
+                -24.8744,
+                60.0522
+              ],
+              [
+                -45.9619,
+                45.9619
+              ],
+              [
+                -60.0522,
+                24.8744
+              ],
+              [
+                -65.0,
+                0.0
+              ],
+              [
+                -60.0522,
+                -24.8744
+              ],
+              [
+                -45.9619,
+                -45.9619
+              ],
+              [
+                -24.8744,
+                -60.0522
+              ],
+              [
+                -0.0,
+                -65.0
+              ],
+              [
+                24.8744,
+                -60.0522
+              ],
+              [
+                45.9619,
+                -45.9619
+              ],
+              [
+                60.0522,
+                -24.8744
+              ]
+            ],
+            "height_cm": 5,
+            "holes_cm": [
+              [
+                [
+                  52.0,
+                  0.0
+                ],
+                [
+                  48.0417,
+                  19.8995
+                ],
+                [
+                  36.7696,
+                  36.7696
+                ],
+                [
+                  19.8995,
+                  48.0417
+                ],
+                [
+                  0.0,
+                  52.0
+                ],
+                [
+                  -19.8995,
+                  48.0417
+                ],
+                [
+                  -36.7696,
+                  36.7696
+                ],
+                [
+                  -48.0417,
+                  19.8995
+                ],
+                [
+                  -52.0,
+                  0.0
+                ],
+                [
+                  -48.0417,
+                  -19.8995
+                ],
+                [
+                  -36.7696,
+                  -36.7696
+                ],
+                [
+                  -19.8995,
+                  -48.0417
+                ],
+                [
+                  -0.0,
+                  -52.0
+                ],
+                [
+                  19.8995,
+                  -48.0417
+                ],
+                [
+                  36.7696,
+                  -36.7696
+                ],
+                [
+                  48.0417,
+                  -19.8995
+                ]
+              ]
+            ]
+          },
+          "pitch_deg": 90,
+          "color_hex": "#5E707D"
+        },
+        {
+          "id": "motor_fin_6",
+          "label": "电机散热筋 6",
+          "location_cm": [
+            197,
+            0,
+            119
+          ],
+          "shape": {
+            "kind": "extrusion",
+            "outline_cm": [
+              [
+                65.0,
+                0.0
+              ],
+              [
+                60.0522,
+                24.8744
+              ],
+              [
+                45.9619,
+                45.9619
+              ],
+              [
+                24.8744,
+                60.0522
+              ],
+              [
+                0.0,
+                65.0
+              ],
+              [
+                -24.8744,
+                60.0522
+              ],
+              [
+                -45.9619,
+                45.9619
+              ],
+              [
+                -60.0522,
+                24.8744
+              ],
+              [
+                -65.0,
+                0.0
+              ],
+              [
+                -60.0522,
+                -24.8744
+              ],
+              [
+                -45.9619,
+                -45.9619
+              ],
+              [
+                -24.8744,
+                -60.0522
+              ],
+              [
+                -0.0,
+                -65.0
+              ],
+              [
+                24.8744,
+                -60.0522
+              ],
+              [
+                45.9619,
+                -45.9619
+              ],
+              [
+                60.0522,
+                -24.8744
+              ]
+            ],
+            "height_cm": 5,
+            "holes_cm": [
+              [
+                [
+                  52.0,
+                  0.0
+                ],
+                [
+                  48.0417,
+                  19.8995
+                ],
+                [
+                  36.7696,
+                  36.7696
+                ],
+                [
+                  19.8995,
+                  48.0417
+                ],
+                [
+                  0.0,
+                  52.0
+                ],
+                [
+                  -19.8995,
+                  48.0417
+                ],
+                [
+                  -36.7696,
+                  36.7696
+                ],
+                [
+                  -48.0417,
+                  19.8995
+                ],
+                [
+                  -52.0,
+                  0.0
+                ],
+                [
+                  -48.0417,
+                  -19.8995
+                ],
+                [
+                  -36.7696,
+                  -36.7696
+                ],
+                [
+                  -19.8995,
+                  -48.0417
+                ],
+                [
+                  -0.0,
+                  -52.0
+                ],
+                [
+                  19.8995,
+                  -48.0417
+                ],
+                [
+                  36.7696,
+                  -36.7696
+                ],
+                [
+                  48.0417,
+                  -19.8995
+                ]
+              ]
+            ]
+          },
+          "pitch_deg": 90,
+          "color_hex": "#5E707D"
+        }
+      ]
+    },
+    {
+      "id": "pump_service",
+      "region": "pump",
+      "label": "维护台组",
+      "role": "furniture",
+      "location_cm": [
+        2960,
+        -401,
+        0
+      ],
+      "intent": "形成沿墙维护带，内侧留转弯空间。",
+      "components": [
+        {
+          "id": "bench",
+          "label": "维修台",
+          "location_cm": [
+            -85,
+            0,
+            49
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              230,
+              164,
+              98
+            ]
+          },
+          "color_hex": "#687986"
+        },
+        {
+          "id": "drawer",
+          "label": "工具台",
+          "location_cm": [
+            103,
+            0,
+            44
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              121,
+              150,
+              88
+            ]
+          },
+          "color_hex": "#687986"
+        }
+      ]
+    },
+    {
+      "id": "gantry",
+      "region": "pump",
+      "label": "高跨吊架",
+      "role": "structure",
+      "location_cm": [
+        3255,
+        0,
+        0
+      ],
+      "intent": "以高跨梁标明终点轮廓。",
+      "components": [
+        {
+          "id": "north",
+          "label": "北立柱",
+          "location_cm": [
+            0,
+            350,
+            278
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              55,
+              55,
+              556
+            ]
+          },
+          "color_hex": "#BD9956"
+        },
+        {
+          "id": "south",
+          "label": "南立柱",
+          "location_cm": [
+            0,
+            -420,
+            278
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              55,
+              55,
+              556
+            ]
+          },
+          "color_hex": "#BD9956"
+        },
+        {
+          "id": "beam",
+          "label": "横跨梁",
+          "location_cm": [
+            0,
+            -35,
+            570
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              70,
+              840,
+              44
+            ]
+          },
+          "color_hex": "#BD9956"
+        }
+      ]
+    },
+    {
+      "id": "upper_inspection",
+      "region": "gallery",
+      "label": "上层观察台",
+      "role": "furniture",
+      "location_cm": [
+        3000,
+        974,
+        360
+      ],
+      "intent": "组织平台外侧停留点，留出回梯放行带。",
+      "components": [
+        {
+          "id": "base",
+          "label": "仪表底台",
+          "location_cm": [
+            0,
+            0,
+            46
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              380,
+              212,
+              92
+            ]
+          },
+          "color_hex": "#687986"
+        },
+        {
+          "id": "panel",
+          "label": "仪表挡面",
+          "location_cm": [
+            0,
+            49,
+            121
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              328,
+              54,
+              58
+            ]
+          },
+          "color_hex": "#687986"
+        }
+      ]
+    },
+    {
+      "id": "up_ramp",
+      "region": "ascent",
+      "label": "登高坡道",
+      "role": "ramp",
+      "location_cm": [
+        2022,
+        730,
+        0
+      ],
+      "intent": "连续缓坡与低折廊形成差异，坡顶直接进入上层。",
+      "components": [
+        {
+          "id": "slope",
+          "label": "坡体",
+          "location_cm": [
+            0,
+            282,
+            0
+          ],
+          "shape": {
+            "kind": "extrusion",
+            "outline_cm": [
+              [
+                -508,
+                -35
+              ],
+              [
+                508,
+                -35
+              ],
+              [
+                508,
+                360
+              ],
+              [
+                -508,
+                0
+              ]
+            ],
+            "height_cm": 542
+          },
+          "roll_deg": -90,
+          "color_hex": "#629186"
+        }
+      ]
+    },
+    {
+      "id": "top_landing",
+      "region": "ascent",
+      "label": "坡顶平台",
+      "role": "floor",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "提供上层转向缓冲。",
+      "components": [
+        {
+          "id": "body",
+          "label": "坡顶平台",
+          "location_cm": [
+            2605.0,
+            741.0,
+            343.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              150,
+              542,
+              34
+            ]
+          },
+          "color_hex": "#677C89"
+        }
+      ]
+    },
+    {
+      "id": "return_stairs",
+      "region": "pump",
+      "label": "上层回梯",
+      "role": "stairs",
+      "location_cm": [
+        3550,
+        170,
+        0
+      ],
+      "intent": "回梯两侧对齐墙口，最高踏面与巡检平台同标高。",
+      "components": [
+        {
+          "id": "steps",
+          "label": "回梯台阶",
+          "location_cm": [
+            0,
+            0,
+            0
+          ],
+          "shape": {
+            "kind": "stairs",
+            "size_cm": [
+              660,
+              300,
+              360
+            ],
+            "steps": 22
+          },
+          "yaw_deg": 90,
+          "color_hex": "#629186"
+        }
+      ]
+    },
+    {
+      "id": "return_landing_fixture",
+      "region": "gallery",
+      "label": "回梯前的观察台",
+      "role": "furniture",
+      "location_cm": [
+        3780,
+        925,
+        360
+      ],
+      "intent": "在上层尽端提供停留和下望点，回梯上口留独立转弯。",
+      "components": [
+        {
+          "id": "base",
+          "label": "沿边底台",
+          "location_cm": [
+            0,
+            0,
+            42
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              190,
+              255,
+              84
+            ]
+          },
+          "color_hex": "#687986"
+        },
+        {
+          "id": "back",
+          "label": "观察台背板",
+          "location_cm": [
+            26,
+            0,
+            120
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              40,
+              225,
+              72
+            ]
+          },
+          "color_hex": "#687986"
+        }
+      ]
+    },
+    {
+      "id": "approach_end",
+      "region": "approach",
+      "label": "前廊检修端墙",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "封合实体围护，使内部视线与碰撞边界连续。",
+      "components": [
+        {
+          "id": "wall",
+          "label": "封闭端墙",
+          "location_cm": [
+            -126.0,
+            17.5,
+            138.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              445,
+              276
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "service_spine",
+      "region": "ascent",
+      "label": "折廊和坡廊间实体隔墙",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "封合实体围护，使内部视线与碰撞边界连续。",
+      "components": [
+        {
+          "id": "core",
+          "label": "折廊顶侧实体墙",
+          "location_cm": [
+            2220.0,
+            392.5,
+            350.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              700,
+              155,
+              700
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "ascent_shell",
+      "region": "ascent",
+      "label": "坡廊端部与高位接缝",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "封合实体围护，使内部视线与碰撞边界连续。",
+      "components": [
+        {
+          "id": "west",
+          "label": "坡脚端墙",
+          "location_cm": [
+            1234.0,
+            755.0,
+            350.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              570,
+              700
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "hall_head",
+          "label": "分流厅上沿封闭",
+          "location_cm": [
+            1545.0,
+            470.0,
+            617.5
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              650,
+              28,
+              165
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "pump_head",
+          "label": "泵房与坡廊屋面高差封闭",
+          "location_cm": [
+            2625.0,
+            500.0,
+            740.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              110,
+              28,
+              80
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "ascent_roof",
+      "region": "ascent",
+      "label": "坡廊连续顶板",
+      "role": "roof",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "封合实体围护，使内部视线与碰撞边界连续。",
+      "components": [
+        {
+          "id": "roof",
+          "label": "坡廊顶板",
+          "location_cm": [
+            1950.0,
+            755.0,
+            715.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              1460,
+              570,
+              30
+            ]
+          },
+          "color_hex": "#829198"
+        }
+      ]
+    },
+    {
+      "id": "ramp_guard",
+      "region": "ascent",
+      "label": "坡道南侧实体护缘",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "封合实体围护，使内部视线与碰撞边界连续。",
+      "components": [
+        {
+          "id": "raking",
+          "label": "顺坡护墙",
+          "location_cm": [
+            2022,
+            494,
+            0
+          ],
+          "shape": {
+            "kind": "extrusion",
+            "outline_cm": [
+              [
+                -508,
+                -2
+              ],
+              [
+                508,
+                358
+              ],
+              [
+                508,
+                470
+              ],
+              [
+                -508,
+                110
+              ]
+            ],
+            "height_cm": 24
+          },
+          "roll_deg": -90,
+          "color_hex": "#CF9F4F"
+        },
+        {
+          "id": "landing",
+          "label": "平台护缘",
+          "location_cm": [
+            2605.0,
+            502.0,
+            415.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              150,
+              64,
+              110
+            ]
+          },
+          "color_hex": "#CF9F4F"
+        }
+      ]
+    },
+    {
+      "id": "gallery_end",
+      "region": "gallery",
+      "label": "巡检台与坡廊围护接缝",
+      "role": "wall",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "封合实体围护，使内部视线与碰撞边界连续。",
+      "components": [
+        {
+          "id": "below",
+          "label": "巡检台平台下封墙",
+          "location_cm": [
+            2694.0,
+            810.0,
+            146.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              620,
+              360
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "north",
+          "label": "巡检台西北端墙",
+          "location_cm": [
+            2694.0,
+            1080.0,
+            570.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              80,
+              420
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        },
+        {
+          "id": "upper",
+          "label": "上层顶板高差封闭",
+          "location_cm": [
+            2694.0,
+            770.0,
+            740.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              28,
+              540,
+              80
+            ]
+          },
+          "color_hex": "#A0A9AD"
+        }
+      ]
+    },
+    {
+      "id": "gallery_roof",
+      "region": "gallery",
+      "label": "上层巡检台封闭顶板",
+      "role": "roof",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "封合实体围护，使内部视线与碰撞边界连续。",
+      "components": [
+        {
+          "id": "roof",
+          "label": "巡检台顶板",
+          "location_cm": [
+            3305.0,
+            810.0,
+            795.0
+          ],
+          "shape": {
+            "kind": "box",
+            "size_cm": [
+              1250,
+              620,
+              30
+            ]
+          },
+          "color_hex": "#829198"
+        }
+      ]
+    },
+    {
+      "id": "structure_base",
+      "region": "junction",
+      "label": "封闭建筑连续基础",
+      "role": "floor",
+      "location_cm": [
+        0,
+        0,
+        0
+      ],
+      "intent": "封合实体围护，使内部视线与碰撞边界连续。",
+      "components": [
+        {
+          "id": "slab",
+          "label": "与建筑外轮廓对齐的连续承托板",
+          "location_cm": [
+            0,
+            0,
+            -94
+          ],
+          "shape": {
+            "kind": "extrusion",
+            "height_cm": 60,
+            "outline_cm": [
+              [
+                -140,
+                -205
+              ],
+              [
+                690,
+                -205
+              ],
+              [
+                690,
+                -470
+              ],
+              [
+                1870,
+                -470
+              ],
+              [
+                1870,
+                -315
+              ],
+              [
+                2570,
+                -315
+              ],
+              [
+                2570,
+                -560
+              ],
+              [
+                3930,
+                -560
+              ],
+              [
+                3930,
+                1120
+              ],
+              [
+                2680,
+                1120
+              ],
+              [
+                2680,
+                1040
+              ],
+              [
+                1220,
+                1040
+              ],
+              [
+                1220,
+                470
+              ],
+              [
+                690,
+                470
+              ],
+              [
+                690,
+                240
+              ],
+              [
+                -140,
+                240
+              ]
+            ]
+          },
+          "color_hex": "#5E707D"
+        }
+      ]
+    }
+  ]
+}

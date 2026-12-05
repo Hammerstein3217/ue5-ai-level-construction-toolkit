@@ -1,0 +1,32 @@
+# Paper Layout 的 AI 设计与审查方法
+
+## 生成顺序
+
+1. **锁定约束。** 摘出用户明确要求的区域、关键相邻关系、路线或时间目标，以及参考图里有尺度证据的边界。把不确定尺寸写入假设。使用项目角色数据。先保留用户指定的结构和流程，再在允许范围内调整拓扑与几何。
+2. **画关系，再画形状。** 为每个区域定义空间功能和使用者。标出入口、主线终点、决策点、必经段和候选支路。从路径序列里找短路、孤立区域和伪分支。可选线路可以通过独立入口、绕开一段、提供观察位置或形成有效回环来成立，以需求决定分支数量。
+3. **分配空间节拍。** 逐段决定玩家先看见什么、在哪里选择方向、何处转折及何处停留。用窄与宽、低与高、遮与露、室内与室外安排顺序。关键区给独特体量和可见地标，连接段服从节奏与功能。
+4. **把空间做成可检验的几何。** 核对使用类型及真实净宽、净高、转角、标高、承托和第三人称视角。用受控门洞、隔墙、平台及功能性体量组织空间。地标需要实际构件。留白需要明确用途及几何支持，例如视线走廊、缓冲、停留或转向。灵活构件与稳定结构通过独立 ID 保持可调整。
+5. **贯通白盒和验证。** 给每段路线留出实际地面与门洞。用真实长度和角色速度估时，停留单列。至少拟定一项可观察的 UE 试玩任务，并说明预期成功条件。纸面估算和几何抽样不能证明玩家已经走通。
+
+关卡设计的任务、叙事事件、奖励、角色配置、实际出生规则和最终美术细节遵循用户授权。用户未指定时，只做通用空间与可挂接的位置。
+
+## 审查六项
+
+| ID | 观察什么 | 需要返修时提供 |
+| --- | --- | --- |
+| `brief` | 各必需区域、相邻关系、尺度与锁定内容是否符合需求和参考 | 缺失或被擅改的要求、区域 ID，以及保留或恢复的方法 |
+| `flow` | 主线是否连续，决策点是否有实际选择，支路如何区别并回到流程 | 路线或连接 ID、绕行问题、需要改动的连接 |
+| `massing` | 大小高低是否有层级，实体是否组织了通行、功能与留白 | 区域或结构 ID，说明该缩小什么、该用何种体量组织空间 |
+| `wayfinding` | 从玩家进入方向出发，转角、门洞、框景或实体地标能否提示下一段 | 决策点 ID、遮挡或缺失提示、要调整的构件位置或视线 |
+| `pacing` | 紧凑和开敞、观察与行进是否有变化，流程估时有没有项目依据 | 重复或节奏断裂的路段，建议调整压缩、展开或停留的位置 |
+| `validation` | AGLS 或目标项目尺度能否追溯，楼梯与平台是否接合，外围是否有连续地面和围护，哪些通行、视线与镜头还要进 UE 测 | 要检查的对象／路线 ID，测法及可观察的通过条件 |
+
+设计审查提出的是有据可核的纸面判断。用布局里的稳定 ID 和实际尺寸定位问题。看不到证据时指出缺项。地标说明不能替代实体位置，路线上画了线不能替代地面与净空。可量化项由程序按项目尺度重算。
+
+## 来源
+
+- 项目《AI 关卡白盒开工指南》§1、§2、§6–11 和《AGLS 关卡 Layout 标准尺寸》§1–3、§5、§8。
+- 项目森林教堂尺度与验证案例，见 `Blockout/ForestChurchGuide/02_metrics.md`、`06_validation.md`。
+- [Level Design Skill](https://github.com/gamedev-skills/awesome-gamedev-agent-skills/blob/main/skills/disciplines/level-design/SKILL.md)。
+- [The Level Design Book · Layout](https://book.leveldesignbook.com/process/layout)、[Flow](https://book.leveldesignbook.com/process/layout/flow)、[Critical Path](https://book.leveldesignbook.com/process/layout/criticalpath)、[Massing](https://book.leveldesignbook.com/process/blockout/massing)、[Composition](https://book.leveldesignbook.com/process/blockout/massing/composition)、[Pacing](https://book.leveldesignbook.com/process/preproduction/pacing)。
+- [GDC · Invisible Intuition](https://gdcvault.com/play/1025529/Level-Design-Workshop-Invisible-Intuition)、[Epic · Level Blockout](https://dev.epicgames.com/documentation/en-us/unreal-engine/designer-01-project-setup-and-level-blockout-in-unreal-engine)、[Valve · Approach to Playtesting](https://gdcvault.com/play/1566/Valve-s-Approach-to-Playtesting)。

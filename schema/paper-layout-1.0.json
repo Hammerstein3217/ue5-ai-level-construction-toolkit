@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ALCT Paper Layout 1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "title", "intent", "source", "metrics", "regions", "connections", "routes", "structures"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "id": {"$ref": "#/$defs/id"},
+    "title": {"$ref": "#/$defs/text"},
+    "intent": {"$ref": "#/$defs/text"},
+    "source": {"$ref": "#/$defs/text"},
+    "assumptions": {"type": "array", "maxItems": 24, "items": {"$ref": "#/$defs/text"}},
+    "target_seconds": {"type": "number", "minimum": 1, "maximum": 36000},
+    "metrics": {"$ref": "#/$defs/metrics"},
+    "regions": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"$ref": "#/$defs/region"}},
+    "connections": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/connection"}},
+    "routes": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"$ref": "#/$defs/route"}},
+    "structures": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"$ref": "#/$defs/structure"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 4000, "pattern": "\\S"},
+    "coordinate": {"type": "number", "minimum": -90000, "maximum": 90000},
+    "position": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"$ref": "#/$defs/coordinate"}},
+    "angle": {"type": "number", "minimum": -360, "maximum": 360},
+    "metrics": {
+      "type": "object", "additionalProperties": false,
+      "required": ["source", "capsule_diameter_cm", "capsule_height_cm", "speed_cm_s", "step_cm", "slope_deg"],
+      "properties": {
+        "source": {"$ref": "#/$defs/text"},
+        "capsule_diameter_cm": {"type": "number", "minimum": 10, "maximum": 1000},
+        "capsule_height_cm": {"type": "number", "minimum": 20, "maximum": 2000},
+        "speed_cm_s": {"type": "number", "minimum": 1, "maximum": 10000},
+        "step_cm": {"type": "number", "minimum": 0, "maximum": 1000},
+        "slope_deg": {"type": "number", "minimum": 0, "maximum": 89},
+        "width_margin_cm": {"type": "number", "minimum": 0, "maximum": 1000},
+        "height_margin_cm": {"type": "number", "minimum": 0, "maximum": 1000}
+      }
+    },
+    "region": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "label", "function", "type", "bounds_cm", "floor_z_cm"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "label": {"$ref": "#/$defs/text"}, "function": {"$ref": "#/$defs/text"},
+        "type": {"enum": ["entry", "hub", "room", "transition", "landmark", "optional", "vertical", "outdoor"]},
+        "bounds_cm": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"$ref": "#/$defs/coordinate"}},
+        "floor_z_cm": {"$ref": "#/$defs/coordinate"},
+        "landmark": {"$ref": "#/$defs/text"}, "open_space_reason": {"$ref": "#/$defs/text"}
+      }
+    },
+    "connection": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "from", "to", "kind", "width_cm", "height_cm", "points_cm"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "from": {"$ref": "#/$defs/id"}, "to": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["open", "gate_candidate", "one_way", "vertical", "shortcut_candidate"]},
+        "clearance_profile": {"enum": ["single_door", "double_door", "corridor", "stairs", "ramp"]},
+        "width_cm": {"type": "number", "minimum": 1, "maximum": 30000},
+        "height_cm": {"type": "number", "minimum": 1, "maximum": 30000},
+        "points_cm": {"type": "array", "minItems": 2, "maxItems": 48, "items": {"$ref": "#/$defs/position"}}
+      }
+    },
+    "route": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "label", "intent", "connections", "dwell_seconds"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "label": {"$ref": "#/$defs/text"}, "intent": {"$ref": "#/$defs/text"},
+        "connections": {"type": "array", "minItems": 1, "maxItems": 100,
+          "items": {"type": "string", "pattern": "^-?[a-z][a-z0-9_]{0,23}$"}},
+        "dwell_seconds": {"type": "number", "minimum": 0, "maximum": 36000}
+      }
+    },
+    "structure": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "region", "label", "intent", "role", "location_cm", "components"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "region": {"$ref": "#/$defs/id"},
+        "label": {"$ref": "#/$defs/text"}, "intent": {"$ref": "#/$defs/text"},
+        "role": {"enum": ["floor", "wall", "roof", "structure", "furniture", "landmark", "socket", "ramp", "stairs"]},
+        "location_cm": {"$ref": "#/$defs/position"}, "yaw_deg": {"$ref": "#/$defs/angle"},
+        "components": {"type": "array", "minItems": 1, "maxItems": 40, "items": {"$ref": "#/$defs/component"}}
+      }
+    },
+    "component": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "label", "location_cm", "shape"],
+      "not": {"required": ["material_path", "color_hex"]},
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "label": {"$ref": "#/$defs/text"}, "location_cm": {"$ref": "#/$defs/position"},
+        "yaw_deg": {"$ref": "#/$defs/angle"}, "pitch_deg": {"$ref": "#/$defs/angle"}, "roll_deg": {"$ref": "#/$defs/angle"},
+        "shape": {"$ref": "geometry-2.0.json#/$defs/shape"},
+        "material_path": {"type": "string"},
+        "color_hex": {"$ref": "blockout-1.0.json#/$defs/color"},
+        "size_hint_cm": {"type": "array", "minItems": 3, "maxItems": 3,
+          "items": {"type": "number", "minimum": 1, "maximum": 90000}}
+      }
+    }
+  }
+}

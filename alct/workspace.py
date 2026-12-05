@@ -11,23 +11,29 @@ from .editor import file_hash, read_path, write_json
 
 
 class GeometryWorkspace:
-    def __init__(self, editor):
+    def __init__(self, editor, package=GEOMETRY_MAP, root=None):
         self.editor = editor
-        root = editor.saved / "geometry"
+        root = root if root is not None else editor.saved / "geometry"
+        self.map = package
         self.index = root / "workspace.json"
         self.journal = root / "workspace-pending.json"
         self.backup = root / "workspace-before.bin"
-        self.package = editor.level_file(GEOMETRY_MAP)
+        self.package = editor.level_file(package)
 
     def state(self):
-        return read_path(self.index) if self.index.is_file() else {"package_sha256": None, "documents": {}}
+        if self.index.is_file():
+            return read_path(self.index)
+        if self.map != GEOMETRY_MAP and self.journal.is_file():
+            return read_path(self.journal)["before"]
+        base = self.package_hash() if self.map != GEOMETRY_MAP else None
+        return {"package_sha256": base, "documents": {}}
 
     def package_hash(self):
         return file_hash(self.package) if self.package.is_file() else None
 
     def assert_current(self, state):
         if self.package_hash() != state["package_sha256"]:
-            raise BlockoutError("EXTERNAL_EDIT", f"{GEOMETRY_MAP} changed or is missing. Inspect it before editing.")
+            raise BlockoutError("EXTERNAL_EDIT", f"{self.map} changed or is missing. Inspect it before editing.")
 
     def check_heightfield(self, plan, state):
         if "heightfield" in plan and any(info["heightfield"] for name, info in state["documents"].items()
@@ -81,7 +87,7 @@ class GeometryWorkspace:
                     temporary.unlink(missing_ok=True)
             self.clean()
 
-    def commit(self, document, entry, plan, previous, state, batch, navigate):
+    def commit(self, document, entry, plan, previous, state, batch, navigate, *, progress=lambda phase: None):
         records = state["documents"]
         members = {name: info["plan_sha256"] for name, info in records.items()}
         owner = plan["plan_id"]
@@ -108,12 +114,14 @@ class GeometryWorkspace:
         timings = {}
         undo_plan = previous if owner in records else None
         native = "heightfield" in plan or (undo_plan is not None and "heightfield" in undo_plan)
+        target = {"workspace_map": self.map} if self.map != GEOMETRY_MAP else {}
         try:
             if not retry:
+                progress("apply")
                 started = perf_counter()
                 write_result = self.editor.run(
                     "apply", native_plugin=native, plan=plan, previous=undo_plan, base_sha256=before,
-                    workspace=members,
+                    workspace=members, **target,
                 )
                 pending["written_sha256"] = write_result.pop("package_sha256")
                 pending["write_report"] = write_result
@@ -122,9 +130,10 @@ class GeometryWorkspace:
             sha = pending.get("written_sha256", actual)
             if not sha or self.package_hash() != sha:
                 raise BlockoutError("EXTERNAL_EDIT", "The shared map changed before verification.")
+            progress("verify")
             started = perf_counter()
             members[owner] = digest(plan)
-            verification = self.editor.run("verify", native_plugin=native, plan=plan, workspace=members)
+            verification = self.editor.run("verify", native_plugin=native, plan=plan, workspace=members, **target)
             if self.package_hash() != sha:
                 raise BlockoutError("EXTERNAL_EDIT", "The shared map changed during verification.")
             timings["reload_and_verify"] = round(1000 * (perf_counter() - started))
@@ -132,6 +141,7 @@ class GeometryWorkspace:
             self.restore(pending)
             raise
 
+        progress("finalize")
         verification.update(package_sha256=sha, reused_revision=retry, timings_ms=timings,
                             changes=compact_changes(change_summary(undo_plan, plan)))
         if "heightfield_write" in pending.get("write_report", {}):

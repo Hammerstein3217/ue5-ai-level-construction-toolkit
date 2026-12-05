@@ -1,0 +1,109 @@
+# Paper Layout 安装与验收指南（AI 代理）
+
+本指南面向需要在用户机器上安装 Paper Layout、验证工具能力并协助生成白盒的 AI 代理。工作台运行在 Windows 主机上，目标工程和 Unreal Editor 必须可由该主机访问。
+
+## 1. 获取发布包
+
+在 [ALCT v0.5.0](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.5.0) 下载 `ALCT-Paper-Layout-v0.5.0.zip` 和 `SHA256SUMS.txt`。通过有仓库权限的 GitHub 会话下载。核对 ZIP 的 SHA-256 后解压，保留目录结构。
+
+```powershell
+$ReleaseDir = 'D:/Downloads/ALCT-v0.5.0'
+$Archive = Join-Path $ReleaseDir 'ALCT-Paper-Layout-v0.5.0.zip'
+$Expected = ((Get-Content -LiteralPath (Join-Path $ReleaseDir 'SHA256SUMS.txt') | Select-Object -First 1) -split '\s+')[0]
+if ((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Expected) {
+    throw 'ALCT archive hash mismatch.'
+}
+Expand-Archive -LiteralPath $Archive -DestinationPath 'D:/Tools'
+Set-Location -LiteralPath 'D:/Tools/ALCT-Paper-Layout-v0.5.0'
+```
+
+ZIP 已包含运行所需的 Python 源码、网页、schema 和 UE 构建脚本。可将其安装在工程目录之外。工作台本身使用 Python 标准库。需要原生地形能力时，按[几何操作手册](geometry-workflow.md)安装与引擎版本匹配的 ALCTEditor。
+
+## 2. 检查依赖
+
+确定目标 `.uproject`、对应 UE 的 `UnrealEditor-Cmd.exe` 和 Python 3.11。推荐使用同一 UE 安装中的 Python。已验证环境为 Windows、UE 5.8.4 和 AGLS v2.0.1。
+
+```powershell
+$UE = 'C:/Program Files/Epic Games/UE_5.8'
+$Project = 'D:/Projects/MyProject/MyProject.uproject'
+$Python = "$UE/Engine/Binaries/ThirdParty/Python3/Win64/python.exe"
+$Editor = "$UE/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
+foreach ($Path in @($Project, $Python, $Editor)) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "File not found $Path" }
+}
+& $Python --version
+& $Python -m alct capabilities
+& $Python -m unittest discover -s tests -q
+```
+
+需要 **AI 生成** 或 **AI 修改** 时，安装并登录 Codex CLI。可通过 `codex --version` 和 `codex login status` 检查。CLI 缺少登录态时，由用户在自己的会话中执行 `codex login`。可执行文件不在 `PATH` 时，用 `$env:ALCT_CODEX = 'D:/Tools/codex.exe'` 指向本机安装。需要导入 PDF 参考时，用 `Get-Command pdftoppm` 检查转换器。导入和构建布局 JSON 可离线执行。[Codex CLI 官方文档](https://developers.openai.com/codex/cli/)
+
+```powershell
+codex --version
+codex login status
+codex exec --help | Select-String 'ephemeral|ignore-user-config|skip-git-repo-check|output-last-message'
+```
+
+## 3. 启动并验证工作台
+
+```powershell
+& $Python -m alct_layout --project $Project --editor $Editor --port 8765
+```
+
+保持该进程运行，在另一个终端检查项目名称和内置示例。浏览器中可在 **角色尺度** 读取工程角色蓝图数据或输入实测值。需要测算路线用时，应使用目标角色实测移动速度。
+
+```powershell
+$Base = 'http://127.0.0.1:8765'
+$Info = Invoke-RestMethod "$Base/api/start"
+$Info.project
+$Info.example.id
+```
+
+确认 `project` 对应目标工程，`example.id` 为 `sluice_station`。浏览器打开 [本地工作台](http://127.0.0.1:8765/)，检查 45° 斜俯视、拖动与缩放、动线和结构参数。可选中 **主泵组** 的构件，检查 JSON 中的 `color_hex` 和预览配色。
+
+## 4. 执行 AI 工作流
+
+1. **记录输入与范围。** 给出目标区域、相邻关系、需要保持的草图边界和角色尺度。将未确认的尺寸记为假设。
+2. **使用工作台生成和审查。** 默认以包内的[设计审查方法](paper-design-rules.md)生成布局。评审指出具体区域、结构或动线问题时，使用该草稿继续修改。保留最新版布局、评分、六项审查结果及 UE 试玩任务。
+3. **给用户预览并确认。** 核对一个目标 Level，预览新增、移动、重建和移除数量。构建确认与当前布局和目标绑定。改变其中任一项后重新预览。
+4. **使用工作台构建。** 从 **确认并构建** 执行序列化和 UE 写入。等到重载校验成功，再向用户汇报包路径、修订、Actor 数量和需要实机跑图的项目。
+5. **交接可编辑源。** 用 **保存草案** 或 **下载 JSON** 保留布局，保留工程中的 `Saved/ALCT` 修订和校验记录。查看结构数学表达或进行局部改动时复用这些数据。
+
+### 可选的本机接口
+
+代理可通过工作台界面操作，也可使用已启动工作台的本机 JSON 接口。`GET /api/start` 提供会话键、项目名、默认角色尺度和示例。后续请求用 `X-ALCT-Key`，写请求同时携带工作台 `Origin`。会话键只用于本机请求，切勿在日志或对话里回显。
+
+| 请求 | 数据及结果 |
+| --- | --- |
+| `POST /api/review` | `{layout}`，返回 `passed`、`score` 与问题清单 |
+| `POST /api/scene` | `{layout}`，返回用于预览的网格和实例 |
+| `POST /api/author` | `{brief, metrics, attachment?, current?}`，启动生成或返修，返回 `job` |
+| `POST /api/save` | `{layout}`，保存草案并返回本机路径 |
+| `POST /api/preview` | `{layout, map, mode}`，返回变更数及 `approval`，本步不写 Level |
+| `POST /api/build` | 用户确认后提交 `{layout, map, mode, approval}`，返回 `job` |
+| `GET /api/job/{job}` | 轮询 `running`、`done` 或 `failed`。构建任务提供当前阶段及结果或错误 |
+
+`mode` 可取 `shared`、`new`、`existing`。`map` 使用 UE 长包名 `/Game/...`，共用模式从 `/api/start` 的 `shared` 字段取得目标。以下命令只检查内置示例，适合安装后自动验收。
+
+```powershell
+$Headers = @{ 'X-ALCT-Key' = $Info.key; Origin = $Base }
+$Body = @{ layout = $Info.example } | ConvertTo-Json -Depth 100 -Compress
+$Review = Invoke-RestMethod "$Base/api/review" -Method Post `
+    -Headers $Headers -ContentType 'application/json; charset=utf-8' -Body $Body
+if (-not $Review.passed) { throw 'Bundled example did not pass paper review.' }
+$Review | Select-Object passed, score
+```
+
+若目标 AGLS 工程有与示例不同的角色尺度，先按项目实测数据调整草案，再重跑审查。
+
+## 5. 常见故障
+
+| 现象 | 处理方式 |
+| --- | --- |
+| 无法运行 `python -m alct_layout` | 在解压后包含 `alct_layout/` 的目录启动，并核对 Python 版本 |
+| 端口占用 | 选一个可用的 `--port`，用工具打印的地址打开浏览器 |
+| 找不到 Codex 或无法完成设计自查 | 检查 CLI 版本、本机登录状态和 `ALCT_CODEX` 路径。生成任务出错时保留草案与反馈 |
+| `STALE_APPROVAL` 或目标被编辑器占用 | 保存目标关卡、切换到另一个关卡，然后重新预览和确认 |
+| UE 构建失败 | 查看弹窗内停止阶段及 UE 日志路径。按日志核对项目、引擎路径、插件与目标 Level 类型后重试 |
+
+交付时报告实际完成的验证范围。纸面审查是几何与设计检查，UE 重载核对的是已保存关卡，角色通行和相机表现由单独的引擎试玩确认。

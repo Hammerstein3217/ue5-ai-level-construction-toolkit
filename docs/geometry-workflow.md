@@ -20,6 +20,8 @@ $python = Join-Path $engine 'Binaries\ThirdParty\Python3\Win64\python.exe'
 
 共用几何关卡可在新建的空白 UE 工程中使用。AGLS 工程的共用关卡会启用现有的 AGLS GameMode 和默认 Pawn。旧版 `blockout apply` 仍是 AGLS 测试流程。
 
+`object.create`、`object.instance` 及 `object.transform.set` 支持 `color_hex`，格式为 sRGB `#RRGGBB`。颜色保存在对象数据，局部调整无需重算几何。用 `{"color_hex": null}` 清除颜色，或在一条变换操作中同时清除颜色并指定 `material_path`。UE 独立重载时会核对材质实例和颜色参数。[UE 材质编辑 API](https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/MaterialEditingLibrary)
+
 ## 创建第一个几何文档
 
 ```powershell
