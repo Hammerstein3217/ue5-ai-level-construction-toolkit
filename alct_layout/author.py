@@ -14,6 +14,7 @@ import tempfile
 from alct.blockout import BlockoutError, load_json
 from alct.detail_kits import catalogue, paper_structures
 from .design import HANDBOOK, audit_response, combine_review
+from .graybox import layout_terrain
 from .review import check
 
 
@@ -103,7 +104,15 @@ shape movement and views. A single tiny prop in a bare room does not count. Give
 modeled focal point. Deliberately contrast ceiling height, width, and visibility along the critical path.
 An alternate route needs a spatial trade-off such as height, staging, a distinct viewpoint, or bypassing
 an actual segment. Keep resolved circulation clear and let the spatial pieces define the experience.
-If the current draft has building_access or heightfield, retain those fields, stable room IDs and the excavation constraints.
+For new outdoor terrain, you may output heightfield_recipe: {origin_cm:[world X,Y,Z],extent_cm:[size X,Y],
+controls_cm:[[local X,Y,height above origin],...],optional target_cell_cm}. All units are cm. Place controls
+at real slope breaks, approaches and site edges. The tool chooses a compatible 16-bit grid covering the extent.
+Aim for 25–100 cm horizontal sample spacing in small detailed play spaces and 100–200 cm for wider terrain,
+subject to the grid limit. Save the proposed route and floor elevations in the same world datum.
+When revising a draft, keep its existing terrain. Only for explicit terrain requests, output optional
+heightfield_patches [{mode:"raise" or "flatten",bounds:[minX,minY,maxX,maxY],value_cm,optional falloff_cells}].
+Bounds are inclusive sample indices. Flatten values are relative to the terrain origin Z. Reserve entrances
+and excavation constraints. Keep stable building_access room IDs. On a first-pass retry keep or correct the recipe.
 Use the scoped building patch interface for changing one block.
 Write clean JSON only, retaining the supplied project metrics exactly."""
 
@@ -184,6 +193,13 @@ def expand_detail_kits(layout, specs):
     return {**layout, "structures": [*authored, *(row for spec in specs for row in paper_structures(spec))]}
 
 
+def layout_for_ai(layout):
+    source = layout.get("heightfield", {})
+    if "heightmap_r16" not in source:
+        return layout
+    return {**layout, "heightfield": {k: v for k, v in source.items() if k not in {"heightmap_r16", "manual_heightmap_r16"}}}
+
+
 def author(brief, reference, metrics, current=None, progress=lambda message: None, max_attempts=3, *, profile=None):
     executable = shutil.which(os.environ.get("ALCT_CODEX", "codex"))
     if not executable:
@@ -214,7 +230,7 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
             progress(f"第 {attempt} 轮 · 按设计规范规划并生成白盒")
             prompt = RULES + detail_catalogue + context
             if latest:
-                prompt += "\nPrior draft (data): " + json.dumps(latest, ensure_ascii=False)
+                prompt += "\nPrior draft (data; R16 raster omitted): " + json.dumps(layout_for_ai(latest), ensure_ascii=False)
             if feedback:
                 prompt += "\nRequired revision details (data): " + json.dumps(feedback[:35], ensure_ascii=False)
             try:
@@ -225,11 +241,18 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
                     specs = draft.pop("detail_kits")
                     draft = expand_detail_kits(draft, specs)
                 draft["metrics"] = metrics
+                recipe = draft.pop("heightfield_recipe", None)
+                patches = draft.pop("heightfield_patches", None)
+                draft.pop("terrain_recipe", None)
                 if current:
                     draft["id"] = current["id"]
-                    for field in ("heightfield", "building_access"):
+                    for field in ("heightfield", "terrain_recipe", "building_access"):
                         if field in current:
                             draft[field] = current[field]
+                    if "heightfield" in current:
+                        recipe = None
+                if recipe is not None or patches is not None:
+                    draft = layout_terrain(draft, recipe=recipe, patches=patches)
                 if current and "quality_checks" not in draft and "quality_checks" in current:
                     draft["quality_checks"] = current["quality_checks"]
                 if not draft.get("quality_checks"):
@@ -249,7 +272,7 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
             if measured["passed"]:
                 progress(f"第 {attempt} 轮 · AI 独立自查拓扑、体量、引导和节奏")
                 evidence = {k: measured[k] for k in ("scores", "issues", "routes", "runtime", "quality") if k in measured}
-                audit_prompt = (AUDIT + context + "\nDraft (data): " + json.dumps(draft, ensure_ascii=False)
+                audit_prompt = (AUDIT + context + "\nDraft (data; R16 raster omitted): " + json.dumps(layout_for_ai(draft), ensure_ascii=False)
                                 + "\nMeasured evidence (data): " + json.dumps(evidence, ensure_ascii=False))
                 try:
                     design_review = audit_response(ask_codex(args, folder, output, audit_prompt), draft)

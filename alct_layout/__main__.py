@@ -12,13 +12,15 @@ import subprocess
 from threading import Lock
 from urllib.parse import urlsplit
 
-from alct.blockout import GEOMETRY_MAP, BlockoutError, load_json
+from alct.blockout import GEOMETRY_MAP, BlockoutError, canonical, load_json
 from alct.detail_kits import catalogue
 from alct.editor import Editor, read_path
+from alct.heightfield import GRID_SIZES, MAX_CELL_CM, MIN_CELL_CM, encode_heightmap, terrain_source, visible_heights
 
 from .author import author, expand_detail_kits
 from .build import Builder
 from .design import AGLS
+from .graybox import layout_terrain, read_level_terrain
 from .model import compile_layout
 from .scene import scene
 
@@ -129,7 +131,10 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.job_lock:
                 jobs = sum(job["status"] == "running" for job in self.server.jobs.values())
             self.send(200, {"active_jobs": jobs, "graybox": True, "manual_reconcile": True, "quality_checks": True,
-                            "detail_kits": catalogue()})
+                            "detail_kits": catalogue(), "heightmap": {"format": "r16", "height_step_cm": 1,
+                                "max_vertices_per_axis": GRID_SIZES[-1] + 1,
+                                "horizontal_spacing_cm": [MIN_CELL_CM, MAX_CELL_CM], "manual_edit_layer": "ALCT_Manual",
+                                "level_readback": True}})
         elif path == "/api/start":
             self.send(200, {"key": self.server.key, "project": self.server.editor.project.stem,
                             "example": self.server.demo, "metrics": self.server.metrics,
@@ -188,6 +193,23 @@ class Handler(BaseHTTPRequestHandler):
             layout = expand_detail_kits(data["layout"], data["detail_kits"])
             compile_layout(layout)
             return {"layout": layout}
+        if path == "/api/terrain":
+            layout = layout_terrain(data["layout"], recipe=data.get("recipe"), source=data.get("source"),
+                                    patches=data.get("patches"))
+            compile_layout(layout)
+            source = layout["heightfield"]
+            return {"layout": layout, "grid": {key: source[key] for key in ("quads", "cell_cm", "origin_cm")}}
+        if path == "/api/terrain/read-level":
+            def read_saved_terrain(progress):
+                progress("读取已保存关卡的 Landscape 与雕刻层")
+                result=self.server.editor.read_landscape(data["map"])
+                layout=read_level_terrain(data["layout"],result.pop("heightfield"))
+                compile_layout(layout)
+                return {**result,"layout":layout}
+            return self.server.enqueue(read_saved_terrain,message="准备读取关卡地形")
+        if path == "/api/terrain/compose":
+            source=terrain_source(data["heightfield"])
+            return {"heightmap_r16":encode_heightmap(visible_heights(canonical(source)))}
         if path == "/api/save":
             layout = data["layout"]
             return {"path": builder.save(layout), "url": "/?draft=" + layout["id"]}

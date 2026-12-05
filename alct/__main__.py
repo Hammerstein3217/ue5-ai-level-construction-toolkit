@@ -162,6 +162,20 @@ def main():
     detail_build.add_argument("file", help="JSON array of kit placements, or - for stdin")
     detail_build.add_argument("--expect-revision", type=int, required=True)
     detail_build.add_argument("--request-id", required=True)
+    terrain = subcommands.add_parser("heightmap", help="Generate or import a native 16-bit R16 base")
+    terrain_commands = terrain.add_subparsers(dest="action", required=True)
+    generated = terrain_commands.add_parser("generate", help="Generate an R16 heightfield from control heights")
+    generated.add_argument("recipe", help="Terrain recipe JSON file, or - for stdin")
+    generated.add_argument("--output", type=Path, help="Also write the little-endian R16 file")
+    imported = terrain_commands.add_parser("import", help="Read an existing little-endian R16 file")
+    imported.add_argument("file", type=Path)
+    imported.add_argument("--quads", type=int, nargs=2, required=True)
+    imported.add_argument("--origin-cm", type=float, nargs=3, required=True)
+    imported.add_argument("--cell-cm", type=float, required=True)
+    level_heightmap = terrain_commands.add_parser("read-level", help="Read the saved native Landscape from a level")
+    level_heightmap.add_argument("map", help="Saved /Game/... long map package name")
+    level_heightmap.add_argument("--project", default=os.environ.get("ALCT_PROJECT"))
+    level_heightmap.add_argument("--editor", default=os.environ.get("ALCT_EDITOR"))
     blockout_parser(subcommands)
     geometry_parser(subcommands)
     args = parser.parse_args()
@@ -171,8 +185,11 @@ def main():
             from .detail_kits import catalogue
 
             result.update(ok=True, data={
-                "commands": ["capabilities", "geometry", "blockout", "validate", "road-bounds", "diff", "photo-prop", "detail"],
+                "commands": ["capabilities", "geometry", "blockout", "validate", "road-bounds", "diff", "photo-prop", "detail", "heightmap"],
                 "detail_kits": catalogue(),
+                "heightmap": {"format": "r16 little-endian", "height_step_cm": 1,
+                              "horizontal_spacing_cm": [25, 1000], "max_vertices_per_axis": 505,
+                              "manual_edit_layer": "ALCT_Manual"},
                 "geometry": {"schema": "2.0", "commands": ["execute", "query", "history", "undo", "redo", "migrate", "raycast"],
                              "operations": list(OPS), "shapes": list(SHAPES) + sorted(KINDS),
                              "persistence": "one shared UE map per project and independent source revisions",
@@ -204,6 +221,27 @@ def main():
             data = (catalogue() if args.action == "list" else
                     operation_batch(read(args.file), args.expect_revision, args.request_id))
             result.update(ok=True, data=data)
+        elif args.command == "heightmap":
+            from .heightfield import GRID_SIZES, generate, import_r16
+
+            report={}
+            if args.action == "generate":
+                source, raw = generate(read(args.recipe))
+                if args.output:
+                    with args.output.open("xb") as stream:
+                        stream.write(raw)
+            elif args.action == "read-level":
+                editor=Editor(args.project or default_project(),args.editor)
+                report=editor.read_landscape(args.map)
+                source=report.pop("heightfield")
+            else:
+                if any(size not in GRID_SIZES for size in args.quads) or (
+                    args.file.stat().st_size != 2 * (args.quads[0]+1) * (args.quads[1]+1)
+                ):
+                    raise BlockoutError("INVALID_HEIGHTFIELD", "R16 file size does not match the specified ALCT grid.")
+                source = import_r16(args.file.read_bytes(), args.quads, args.origin_cm, args.cell_cm)
+            result.update(ok=True, data={**report,"heightfield": source, "terrain_create": {
+                "op": "terrain.create", **{key: value for key, value in source.items() if key != "patches"}}})
         elif args.command == "photo-prop":
             from .photo_prop import build
 

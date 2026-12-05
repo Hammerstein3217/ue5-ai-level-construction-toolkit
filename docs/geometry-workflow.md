@@ -2,7 +2,7 @@
 
 ## 安装和检查
 
-1. 解压 v0.4.0 完整包，在 PowerShell 进入包含 `alct`、`ue` 和 `examples` 的目录。可选的工程内安装方式是把 `ue/ALCTEditor` 复制为工程的 `Plugins/ALCTEditor`，或将独立插件包解压到工程的 `Plugins`。确认最终路径为 `Plugins/ALCTEditor/ALCTEditor.uplugin`。如果需要在编辑器中启用插件，可从 **Edit → Plugins** 启用 **AI Level Construction Toolkit Editor** 并重启编辑器。[GitHub Releases](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases)
+1. 解压 v0.6.0 完整包，在 PowerShell 进入包含 `alct`、`ue` 和 `examples` 的目录。可选的工程内安装方式是把 `ue/ALCTEditor` 复制为工程的 `Plugins/ALCTEditor`，或将独立插件包解压到工程的 `Plugins`。确认最终路径为 `Plugins/ALCTEditor/ALCTEditor.uplugin`。如果需要在编辑器中启用插件，可从 **Edit → Plugins** 启用 **AI Level Construction Toolkit Editor** 并重启编辑器。[GitHub Releases](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases)
 2. 将 `$engine` 和 `$env:ALCT_PROJECT` 改成实际的引擎目录和 AGLS 工程文件，再运行下列命令。
 
 ```powershell
@@ -66,7 +66,7 @@ $batch.data | ConvertTo-Json -Depth 100 | & $python -m alct geometry execute det
 | `object.create`、`object.instance` | 指定定义或已有对象及位置。每个新对象有独立 UUID。引用对象复制的是定义引用，变换和父级由本次创建参数指定 |
 | `object.transform`、`object.delete` | 局部修改位置、旋转、父级或材质，或删除指定对象。解除附着传 `parent: null` 并按所需世界位置设置变换 |
 | `mesh.move_vertices`、`mesh.split_face` | 按当前 `shape_sha256` 和局部显式网格索引编辑。拆面插入重心顶点并用三角形替换选中面。部分操作生成独立实例定义 |
-| `terrain.create`、`terrain.patch` | 共用关卡支持一张 ALCT 自有 Landscape，创建时可指定已有的 `material_path`。区域是含端点的整数采样坐标 `[x0,y0,x1,y1]`。`raise` 允许负增量，`flatten` 以源原点为高程基准。可给矩形边缘指定 `falloff_cells` |
+| `terrain.create`、`terrain.replace_base`、`terrain.patch` | 共用关卡支持一张 ALCT 自有 Landscape。`heightmap_r16` 可提供 16 位底图。替换底图沿用原网格。局部修改使用含端点的采样坐标 `[x0,y0,x1,y1]`，可设置 `falloff_cells`。`raise` 允许负增量，`flatten` 以源原点为高程基准 |
 
 UE 坐标以厘米计，正 Z 向上。旋转用 UE 的 `yaw_deg`、`pitch_deg`、`roll_deg`，默认零。对象位置和旋转采用父空间，无父级时为世界空间。形状顶点、截面和控制点使用形状局部空间。盒体中心位于局部原点，截面沿局部 Z 放样，显式网格使用原始数据原点。碰撞使用 UE 静态复杂网格或原生 Landscape。需要几何朝向外部形体时，在形状中提供正确绕序。
 
@@ -78,7 +78,29 @@ UE 坐标以厘米计，正 Z 向上。旋转用 UE 的 `yaw_deg`、`pitch_deg`�
 - `radial_deform` 保留显式网格、管道或 SDF 的源定义。每个控制点用局部中心、半径、位移描述，影响域外顶点不变。最多 16 个控制点，总位移与半径比须小于 0.64。
 - 显式网格、扫掠、SDF 和形变的输出预算为 8,192 个顶点及 16,384 个三角形。显式网格要求闭合，检查退化、顶点使用情况及边配对。完整流形和自交检查仍待补齐。
 - 显式 `mesh` 可设置 `normal_angle_deg`。相邻面按此角度阈值平滑法线，较大的折角保留硬边。省略时使用面法线。
-- 共用关卡支持一个 ALCT Landscape。每轴支持 63、126、189 或 252 个网格四边形，采样间距 100–1,000 cm，垂直精度 1 cm。最多 128 个地形补丁，重载时核对源层、合成高度和抽样碰撞。
+- 共用关卡支持一个 ALCT Landscape。每轴支持 63–504 个网格四边形，以 63 为步长。水平采样间距 25–1,000 cm，垂直量化步长 1 cm。最多 128 个地形补丁。重载时核对源层、合成高度和抽样碰撞。R16 图层支持需要 ALCTEditor 0.5.0。
+
+## 16 位高度图与手工雕刻
+
+```json
+{"origin_cm":[0,0,-200],"extent_cm":[44100,28000],"target_cell_cm":87.5,"controls_cm":[[0,0,0],[44100,0,600],[0,28000,200],[44100,28000,1100]]}
+```
+
+```powershell
+$ras = & $python -m alct heightmap generate recipe.json --output base.r16 | ConvertFrom-Json
+if (-not $ras.ok) { throw ($ras.errors | ConvertTo-Json -Compress) }
+& $python -m alct heightmap import base.r16 --quads 504 378 --origin-cm 0 0 -200 --cell-cm 87.5
+$batch = @{schema_version='2.0';request_id='import-r16';expected_revision=0;ops=@($ras.data.terrain_create)}
+$batch | ConvertTo-Json -Depth 100 | & $python -m alct geometry execute landscape_demo - --preview
+```
+
+网格按地块范围和目标间距自动选择。引擎预算上限为 505 × 505 顶点，超出预算时实际间距会变大，响应返回实际 `quads` 和 `cell_cm`。`r16` 文件每点占两个字节，小端行序，沿 `+X` 排列且行方向为 `+Y`。样本 32768 对应 `origin_cm` 的 Z，每差一个数值对应 1 cm。每轴文件顶点数是 `quads + 1`。用相同批次执行 `geometry execute` 可提交预览。
+
+R16 地形在 UE 中有锁定的 `ALCT_Terrain` 和可直接雕刻的 `ALCT_Manual`。保存并切走关卡后，通过 `terrain.patch` 重建局部。预览报告自动改动范围、保留的手工采样和重叠数。重叠时缩小或移动自动修改范围，保持手工区域的完成标高。源网格、坐标、图层顺序和高度透明度需保持一致。单层历史地形仍按原流程读取和施工。
+
+使用 `alct heightmap read-level /Game/Levels/MyLevel --project <uproject> --editor <UnrealEditor-Cmd.exe>` 反读已保存的关卡。结果有 `heightfield`、可直接用于新文档的 `terrain_create` 和关卡文件摘要。托管的 `ALCT_Terrain` 与 `ALCT_Manual` 分开返回。新关卡会分别还原这两层，现有目标以该 Level 的实存手工层为准。若草稿携带了过期的手工快照，先重新读取该 Level。此功能需要 ALCTEditor 0.6.0。
+
+反读支持单个完整加载、轴对齐、XY 采样等距且符合 ALCT 网格上限的非 World Partition Landscape。第三方 Landscape 读取已合成高程，以 1 cm 步长量化，并返回实际最大量化误差。其合成地形可重建到新关卡。ALCT 不会在现有目标里自动接管第三方 Landscape 的编辑层。
 
 ## 提交与验证
 

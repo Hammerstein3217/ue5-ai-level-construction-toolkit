@@ -62,7 +62,7 @@ def component_alias(structure_id, component_id):
 def validate(layout):
     require(fields(layout, {"schema_version", "id", "title", "intent", "source", "metrics",
                             "regions", "connections", "routes", "structures"},
-                   {"assumptions", "target_seconds", "building_access", "heightfield", "ue_build_profile", "quality_checks"}),
+                   {"assumptions", "target_seconds", "building_access", "heightfield", "terrain_recipe", "ue_build_profile", "quality_checks"}),
             "布局字段不完整或含未知字段。")
     require(layout["schema_version"] == "1.0" and identifier(layout["id"]), "布局需要 schema_version 1.0 和有效 ID。")
     require(all(text(layout[key], 4000) for key in ("title", "intent", "source")), "请填写标题、设计意图和资料来源。")
@@ -135,6 +135,8 @@ def validate(layout):
                     "质量检查引用必须是 结构ID/构件ID 或 landscape。", row["id"])
     if "heightfield" in layout:
         terrain_source(layout["heightfield"])
+    require("terrain_recipe" not in layout or (isinstance(layout["terrain_recipe"], dict)
+            and "heightmap_r16" in layout.get("heightfield", {})), "仅 R16 地形可保存生成参数。")
     return regions, connections
 
 

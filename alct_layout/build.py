@@ -84,17 +84,25 @@ class Builder:
         if revision >= 999:
             raise BlockoutError("BUDGET_EXCEEDED", "当前布局已达到修订上限。")
         rebase = pending["batch"].get("reconcile") if pending else None
+        terrain_edits = pending["batch"].get("terrain_edits") if pending else None
         current_hash = workspace.package_hash()
+        proposed_heightfield = layout.get("heightfield")
+        previous_heightfield = (previous or {}).get("heightfield", {})
+        layered = "heightmap_r16" in previous_heightfield
         if not pending and current_hash != state["package_sha256"]:
             if not (custom and mode == "existing" and previous and current_hash):
                 workspace.assert_current(state)
             inspection = self.editor.run(
                 "inspect_paper_changes", map=package, plan=previous, base_sha256=current_hash,
                 workspace={name: row["plan_sha256"] for name, row in state["documents"].items()},
+                **({"native_plugin": True, "terrain_proposed": proposed_heightfield} if layered else {}),
             )
             if workspace.package_hash() != current_hash:
                 raise BlockoutError("STALE_STATE", "关卡在读取手工修改时变化，请重新预览。")
             rebase = {"base_sha256": current_hash, "inspection": inspection}
+            terrain_edits = inspection.get("terrain_edits")
+        elif not pending and layered and current_hash and proposed_heightfield != previous_heightfield:
+            terrain_edits = workspace.inspect_heightfield(state, previous, proposed_heightfield, current_hash)
         observed = rebase["inspection"]["overrides"] if rebase else {}
         overrides = merge_overrides(head.get("manual_edits", {}) if head else {}, observed)
         if observed:
@@ -131,6 +139,8 @@ class Builder:
             preview["reconciliation_sha256"] = digest(rebase["inspection"])
         if "heightfield" in plan or (previous and "heightfield" in previous):
             preview["heightfield_changed"] = plan.get("heightfield") != (previous or {}).get("heightfield")
+        if terrain_edits is not None:
+            preview["terrain_edits"] = terrain_edits
         if "design_review" in review:
             preview["design_review_sha256"] = digest(review["design_review"])
         if performance:
@@ -147,6 +157,10 @@ class Builder:
             workspace, state, document, directory, head, content, previous, plan, rebase, overrides = data
             if confirmation != preview["approval"]:
                 raise BlockoutError("STALE_APPROVAL", "布局或磁盘关卡已变化，请重新预览和确认。")
+            if preview.get("terrain_edits", {}).get("overlap_vertices"):
+                raise BlockoutError("TERRAIN_MANUAL_OVERLAP", "更新与手工雕刻区重叠。缩小或移动修改范围以保留原标高。")
+            if preview.get("terrain_edits",{}).get("stale_manual_snapshot"):
+                raise BlockoutError("TERRAIN_MANUAL_SNAPSHOT_CHANGED", "关卡中的手工地形和草案快照不同。请先重新读取该关卡。")
             workspace.recover_completed()
             if state != workspace.state():
                 raise BlockoutError("STALE_APPROVAL", "已恢复上次提交，请重新预览。")
@@ -160,6 +174,8 @@ class Builder:
             if rebase:
                 batch["reconcile"] = rebase
                 result["manual_edits"] = preview["manual_edits"]
+            if "terrain_edits" in preview:
+                batch["terrain_edits"] = result["terrain_edits"] = preview["terrain_edits"]
             sources = (head["source_revisions"][:head["cursor"]+1] if head else [0]) + [revision]
             entry = {**result, "request_sha256": digest(batch), "content": content, "cursor": len(sources)-1,
                      "source_revisions": sources, "generator_version": ENGINE_VERSION, "result": result,

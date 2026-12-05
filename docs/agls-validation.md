@@ -38,4 +38,4 @@ $package = Join-Path $projectRoot 'Saved/ALCT/NativePlugin'
 if ($LASTEXITCODE -eq 0) { & $python -m alct blockout probe }
 ```
 
-预编译版本为 0.4.0。后台命令会启用 Python 与 Geometry Scripting。需要 Landscape 时，后台命令会加载 ALCTEditor。可以把构建后的插件安装到工程 `Plugins/ALCTEditor`，也可以从 `Saved/ALCT/NativePlugin` 临时加载。
+v0.6.0 发布包的预编译模块适配 UE 5.8.4 Win64。后台命令会启用 Python 与 Geometry Scripting。需要 Landscape 时，后台命令会加载 ALCTEditor。可以使用完整包自带的模块，也可以把独立插件安装到工程 `Plugins/ALCTEditor`。

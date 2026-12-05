@@ -208,6 +208,10 @@ def validate_plan(plan):
         fail("The geometry backend accepts standalone geometry documents.")
     if "heightfield" in plan and not geometry:
         fail("A generic heightfield requires the geometry backend.")
+    if "heightfield" in plan:
+        from .heightfield import terrain_source
+
+        terrain_source(plan["heightfield"])
     if not isinstance(plan["objects"], list):
         fail("objects must be an array.")
     if not plan["objects"] and not ("terrain" in plan or geometry):
