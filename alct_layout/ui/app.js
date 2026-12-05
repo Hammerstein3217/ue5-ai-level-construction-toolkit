@@ -82,6 +82,8 @@ function refreshActions() {
   $("revise").disabled = state.busy || !state.layout;
   $("open-terrain").disabled = state.busy || !state.layout;
   $("terrain-import").disabled = state.busy;
+  $("terrain-read-level").disabled = state.busy;
+  $("terrain-export-composed").disabled = state.busy || !state.layout?.heightfield;
   $("open-build").disabled = state.busy || !state.review?.passed;
   $("build").disabled = state.busy || !state.approval || !$("target-confirm").checked;
   for (const id of ["target-mode", "target", "target-confirm"]) $(id).disabled = state.busy;
@@ -114,20 +116,49 @@ $("open-terrain").onclick = () => {
   }
   for (const id of ["terrain-grid", "terrain-origin", "terrain-cell"]) $(id).disabled = !!source;
   $("terrain-export").disabled = !source?.heightmap_r16;
+  $("terrain-export-composed").disabled = !source;
+  $("terrain-level").value = $("terrain-level").value || state.lastResult?.data?.map || "";
+  $("terrain-status").hidden = true;
   $("terrain-file").value = "";
   $("terrain-dialog").showModal();
 };
 
-$("terrain-export").onclick = () => {
-  const binary = atob(state.layout.heightfield.heightmap_r16);
+function downloadHeightmap(encoded, name) {
+  const binary = atob(encoded);
   const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], {type:"application/octet-stream"}));
   const file = element("a");
   file.href = url;
-  file.download = state.layout.id + ".r16";
+  file.download = name + ".r16";
   file.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
+}
+
+$("terrain-export").onclick = () => downloadHeightmap(state.layout.heightfield.heightmap_r16,state.layout.id);
+$("terrain-export-composed").onclick = () => run(async () => {
+  const data = await request("/api/terrain/compose", {heightfield:state.layout.heightfield});
+  downloadHeightmap(data.heightmap_r16,state.layout.id+"-composed");
+});
+
+$("terrain-read-level").onclick = () => run(async () => {
+  const panel = $("terrain-status");
+  panel.hidden = false;
+  panel.textContent = "准备读取已保存的关卡…";
+  try {
+    const map = $("terrain-level").value.trim();
+    if (!map.startsWith("/Game/")) throw new Error("请填写以 /Game/ 开头的 Level 包路径。");
+    const result = await job("/api/terrain/read-level", {layout:state.layout,map}, update => {
+      if (update.message) panel.textContent = update.message;
+    });
+    await showLayout(result.layout,null,true);
+    $("terrain-dialog").close();
+    const description = result.source_mode === "alct_layers" ? `手工层 ${result.manual_vertices} 个采样` : "读取关卡合成高程";
+    status(`已读取 ${map} · ${description} · 可保存为草案`);
+  } catch (error) {
+    panel.textContent = error.message;
+    throw error;
+  }
+});
 
 $("terrain-import").onclick = () => run(async () => {
   const file = $("terrain-file").files[0];
@@ -768,7 +799,7 @@ $("preview").onclick = () => run(async () => {
     throw error;
   }
   const terrain = data.terrain_edits;
-  state.approval = terrain?.overlap_vertices ? null : data.approval;
+  state.approval = terrain?.overlap_vertices || terrain?.stale_manual_snapshot ? null : data.approval;
   const changes = data.changes;
   const manual = data.manual_edits;
   const batch = data.performance;
@@ -780,10 +811,11 @@ $("preview").onclick = () => run(async () => {
       " · 手工副本 " + manual.duplicates + " · 受保护 Actor " + manual.external_preserved : "") +
     (terrain ? `\n地形更新 ${terrain.changed_samples} 个采样 · 保留 ${terrain.manual_vertices} 个手工采样` : "") +
     (terrain?.overlap_vertices ? `\n其中 ${terrain.overlap_vertices} 个采样与手工雕刻重叠。请调整修改范围后再构建。` : "") +
+    (terrain?.stale_manual_snapshot ? "\n关卡中的手工地形和草案快照不同。请先重新读取该关卡。" : "") +
     (mode === "existing" ? "\n请在 UE 中保存目标关卡并切换到其他关卡。" : "");
   $("build-preview").hidden = false; $("target-confirm-wrap").hidden = !state.approval;
   $("target-confirm").checked = false;
-  status(state.approval ? "已预览。确认目标后可构建。" : "已预览。地形编辑存在重叠。", !state.approval);
+  status(state.approval ? "已预览。确认目标后可构建。" : "已预览。请处理地形预览中的提示。", !state.approval);
 });
 $("build").onclick = () => run(async () => {
   if (!state.approval || !$("target-confirm").checked) return;

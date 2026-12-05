@@ -172,6 +172,10 @@ def main():
     imported.add_argument("--quads", type=int, nargs=2, required=True)
     imported.add_argument("--origin-cm", type=float, nargs=3, required=True)
     imported.add_argument("--cell-cm", type=float, required=True)
+    level_heightmap = terrain_commands.add_parser("read-level", help="Read the saved native Landscape from a level")
+    level_heightmap.add_argument("map", help="Saved /Game/... long map package name")
+    level_heightmap.add_argument("--project", default=os.environ.get("ALCT_PROJECT"))
+    level_heightmap.add_argument("--editor", default=os.environ.get("ALCT_EDITOR"))
     blockout_parser(subcommands)
     geometry_parser(subcommands)
     args = parser.parse_args()
@@ -220,18 +224,23 @@ def main():
         elif args.command == "heightmap":
             from .heightfield import GRID_SIZES, generate, import_r16
 
+            report={}
             if args.action == "generate":
                 source, raw = generate(read(args.recipe))
                 if args.output:
                     with args.output.open("xb") as stream:
                         stream.write(raw)
+            elif args.action == "read-level":
+                editor=Editor(args.project or default_project(),args.editor)
+                report=editor.read_landscape(args.map)
+                source=report.pop("heightfield")
             else:
                 if any(size not in GRID_SIZES for size in args.quads) or (
                     args.file.stat().st_size != 2 * (args.quads[0]+1) * (args.quads[1]+1)
                 ):
                     raise BlockoutError("INVALID_HEIGHTFIELD", "R16 file size does not match the specified ALCT grid.")
                 source = import_r16(args.file.read_bytes(), args.quads, args.origin_cm, args.cell_cm)
-            result.update(ok=True, data={"heightfield": source, "terrain_create": {
+            result.update(ok=True, data={**report,"heightfield": source, "terrain_create": {
                 "op": "terrain.create", **{key: value for key, value in source.items() if key != "patches"}}})
         elif args.command == "photo-prop":
             from .photo_prop import build

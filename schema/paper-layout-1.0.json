@@ -105,6 +105,7 @@
         "cell_cm": {"type": "number", "minimum": 25, "maximum": 1000},
         "base_cm": {"type": "integer"}, "material_path": {"type": "string"},
         "heightmap_r16": {"$ref": "geometry-2.0.json#/$defs/r16"},
+        "manual_heightmap_r16": {"$ref": "geometry-2.0.json#/$defs/r16"},
         "patches": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/heightfieldPatch"}}
       }
     },

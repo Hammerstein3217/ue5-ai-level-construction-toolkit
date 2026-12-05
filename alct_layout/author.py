@@ -197,7 +197,7 @@ def layout_for_ai(layout):
     source = layout.get("heightfield", {})
     if "heightmap_r16" not in source:
         return layout
-    return {**layout, "heightfield": {k: v for k, v in source.items() if k != "heightmap_r16"}}
+    return {**layout, "heightfield": {k: v for k, v in source.items() if k not in {"heightmap_r16", "manual_heightmap_r16"}}}
 
 
 def author(brief, reference, metrics, current=None, progress=lambda message: None, max_attempts=3, *, profile=None):

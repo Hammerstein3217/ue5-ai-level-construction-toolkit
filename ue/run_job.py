@@ -542,12 +542,16 @@ def inspect_paper_changes(editor, job):
 
 
 def inspect_heightfield_changes(world, plan, proposed):
-    from alct.heightfield import changed_region
+    from alct.heightfield import changed_region, manual_fingerprint
     from heightfield import TAG_HEIGHTFIELD, inspect_layered, layer_report
 
     _, support, _ = discover(world, plan["plan_id"])
     old = plan["heightfield"]
-    return {**layer_report(inspect_layered(old, proposed, support.get(TAG_HEIGHTFIELD))), **changed_region(old, proposed)}
+    report={**layer_report(inspect_layered(old, proposed, support.get(TAG_HEIGHTFIELD))), **changed_region(old, proposed)}
+    expected=manual_fingerprint(proposed)
+    if expected and expected!=report["manual_sha1"]:
+        report["stale_manual_snapshot"]=True
+    return report
 
 
 def preserve_ue_copies(world, owner, duplicates):
@@ -807,6 +811,19 @@ def dispatch(job):
         return check_world(world, plan, terrain, members is not None, custom_package)
     if action == "inspect":
         return inspect_world(load_level(editor, job["map"]), job)
+    if action == "read_landscape_heightmap":
+        from heightfield import read_heightmap
+
+        path=editor.level_file(job["map"])
+        require(path.is_file() and file_hash(path)==job["base_sha256"], "STALE_STATE", str(path))
+        world=load_level(editor,job["map"])
+        require(world_partition(world)=="unpartitioned", "UNSUPPORTED_CAPABILITY", "Landscape readback requires a non-partitioned level.")
+        landscapes=[a for a in actor_subsystem().get_all_level_actors() if isinstance(a,u.LandscapeProxy)]
+        require(len(landscapes)==1 and isinstance(landscapes[0],u.Landscape), "TERRAIN_READ_FAILED",
+                "Select a level with a single fully loaded native Landscape.")
+        report=read_heightmap(landscapes[0])
+        require(file_hash(path)==job["base_sha256"], "STALE_STATE", str(path))
+        return report
     if action == "inspect_paper_changes":
         return inspect_paper_changes(editor, job)
     if action == "inspect_heightfield_changes":

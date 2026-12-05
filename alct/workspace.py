@@ -162,7 +162,10 @@ class GeometryWorkspace:
             members[owner] = digest(plan)
             verification = self.editor.run("verify", native_plugin=native, plan=plan, workspace=members, **target)
             accepted = verification.get("heightfield", {}).get("manual_sha1")
-            if expected := pending["batch"].get("terrain_edits", {}).get("manual_sha1"):
+            imported=pending.get("write_report",{}).get("heightfield_write",{})
+            expected=(pending["batch"].get("terrain_edits",{}).get("manual_sha1") or
+                      (imported.get("manual_sha1") if imported.get("mode")=="native_r16_import" else None))
+            if expected:
                 if accepted != expected:
                     raise BlockoutError("TERRAIN_MANUAL_LAYER_CHANGED", "Saved UE manual height samples differ from preview.")
             if self.package_hash() != sha:

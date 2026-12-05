@@ -98,6 +98,10 @@ $batch | ConvertTo-Json -Depth 100 | & $python -m alct geometry execute landscap
 
 R16 地形在 UE 中有锁定的 `ALCT_Terrain` 和可直接雕刻的 `ALCT_Manual`。保存并切走关卡后，通过 `terrain.patch` 重建局部。预览报告自动改动范围、保留的手工采样和重叠数。重叠时缩小或移动自动修改范围，保持手工区域的完成标高。源网格、坐标、图层顺序和高度透明度需保持一致。单层历史地形仍按原流程读取和施工。
 
+使用 `alct heightmap read-level /Game/Levels/MyLevel --project <uproject> --editor <UnrealEditor-Cmd.exe>` 反读已保存的关卡。结果有 `heightfield`、可直接用于新文档的 `terrain_create` 和关卡文件摘要。托管的 `ALCT_Terrain` 与 `ALCT_Manual` 分开返回。新关卡会分别还原这两层，现有目标以该 Level 的实存手工层为准。若草稿携带了过期的手工快照，先重新读取该 Level。此功能需要 ALCTEditor 0.6.0。
+
+反读支持单个完整加载、轴对齐、XY 采样等距且符合 ALCT 网格上限的非 World Partition Landscape。第三方 Landscape 读取已合成高程，以 1 cm 步长量化，并返回实际最大量化误差。其合成地形可重建到新关卡。ALCT 不会在现有目标里自动接管第三方 Landscape 的编辑层。
+
 ## 提交与验证
 
 `execute` 接受 [JSON 批次](../schema/geometry-2.0.json)，可用文件或标准输入。指定当前 `expected_revision` 和唯一 `request_id`。已有请求按同一输入重试会复用已保存结果。中断后可从 `Saved/ALCT/geometry/workspace-pending.json` 读取原请求，并以相同参数重试。

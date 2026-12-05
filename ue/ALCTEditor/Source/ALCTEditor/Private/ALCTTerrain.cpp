@@ -12,6 +12,7 @@
 #include "LandscapeEdit.h"
 #include "LandscapeEditLayer.h"
 #include "LandscapeHeightfieldCollisionComponent.h"
+#include "Misc/Base64.h"
 #include "Misc/PackageName.h"
 #include "Misc/SecureHash.h"
 
@@ -23,6 +24,11 @@ const FName TerrainLayer(TEXT("ALCT_Terrain"));
 const FName ManualLayer(TEXT("ALCT_Manual"));
 const FName TerrainTag(TEXT("alct:base:terrain"));
 const FName RoadSpline(TEXT("ALCT_RoadCenterline"));
+
+FString EncodeR16(const TArray<uint16>& Samples)
+{
+    return FBase64::Encode(reinterpret_cast<const uint8*>(Samples.GetData()), Samples.Num() * sizeof(uint16));
+}
 
 bool IsSandbox(const UWorld* World)
 {
@@ -273,6 +279,88 @@ ALandscape* UALCTTerrain::CreateLayeredTerrain(FIntPoint Quads, FVector Origin, 
     return Terrain;
 }
 
+FALCTTerrainSnapshot UALCTTerrain::ExportHeightmap(ALandscape* Terrain)
+{
+    FALCTTerrainSnapshot Result;
+    if (!Terrain || Terrain->GetWorld()->IsPartitionedWorld())
+    {
+        Result.Error = TEXT("Select a single Landscape in a non-partitioned level.");
+        return Result;
+    }
+    ULandscapeInfo* Info = Terrain->GetLandscapeInfo();
+    FIntRect Extent;
+    const FVector Scale = Terrain->GetActorScale3D();
+    if (!Info || !Info->GetLandscapeExtent(Extent) || !Info->AreAllComponentsRegistered() ||
+        !Terrain->GetActorRotation().IsNearlyZero() || !FMath::IsNearlyEqual(Scale.X, Scale.Y, .0001) ||
+        !FMath::IsFinite(Scale.Z) || Scale.Z <= 0)
+    {
+        Result.Error = TEXT("Landscape must be fully loaded, axis-aligned, and have a uniform XY sample spacing.");
+        return Result;
+    }
+    const FIntPoint Quads = Extent.Size();
+    if (Quads.X < 63 || Quads.X > 504 || Quads.Y < 63 || Quads.Y > 504 ||
+        Quads.X % QuadsPerComponent || Quads.Y % QuadsPerComponent ||
+        !FMath::IsFinite(Scale.X) || Scale.X < 25 || Scale.X > 1000)
+    {
+        Result.Error = TEXT("Landscape must have 63–504 quads per axis in multiples of 63 and 25–1000 cm XY spacing.");
+        return Result;
+    }
+    Result.Quads = Quads;
+    Result.CellCm = Scale.X;
+    Result.Origin = Terrain->GetActorTransform().TransformPosition(FVector(Extent.Min.X, Extent.Min.Y, 0));
+    const int32 Count = (Quads.X + 1) * (Quads.Y + 1);
+    TArray<uint16> Managed;
+    if (Terrain->ActorHasTag(TerrainTag))
+    {
+        TArray<int32> Grid;
+        Grid.Init(32768, Count);
+        FGuid LayerGuid;
+        TArray<uint16> Combined;
+        TArray<uint16> Manual;
+        const bool bLayered = Terrain->GetEditLayersConst().Num() != 1;
+        if (!ReadGrid(Terrain, Quads, Result.Origin, Scale.X, Grid, LayerGuid, Managed, Combined,
+            Result.Error, bLayered ? &Manual : nullptr))
+        {
+            return Result;
+        }
+        for (int32 Index = 0; Index < Count; ++Index)
+        {
+            const int32 Offset = bLayered ? int32(Manual[Index]) - 32768 : 0;
+            if (Combined[Index] != FMath::Clamp(int32(Managed[Index]) + Offset, 0, 65535))
+            {
+                Result.Error = TEXT("Saved combined heights differ from the stored edit layers. Save the finished sculpt in UE and read it again.");
+                return Result;
+            }
+        }
+        Result.SourceMode = bLayered ? TEXT("alct_layers") : TEXT("alct_single_layer");
+        if (bLayered)
+        {
+            Result.ManualR16 = EncodeR16(Manual);
+        }
+    }
+    else
+    {
+        Managed.SetNumZeroed(Count);
+        FLandscapeEditDataInterface Final(Info, FGuid(), false);
+        Final.GetHeightDataFast(Extent.Min.X, Extent.Min.Y, Extent.Max.X, Extent.Max.Y, Managed.GetData(), Quads.X+1);
+        for (uint16& Value : Managed)
+        {
+            const double HeightCm = (int32(Value)-32768) * Scale.Z / VerticalScale;
+            if (HeightCm < -32768 || HeightCm > 32767)
+            {
+                Result.Error = TEXT("Landscape height range exceeds the ALCT centimeter grid.");
+                return Result;
+            }
+            const int32 Quantized = FMath::RoundToInt(HeightCm);
+            Result.MaxQuantizationErrorCm = FMath::Max(Result.MaxQuantizationErrorCm, FMath::Abs(HeightCm-Quantized));
+            Value = static_cast<uint16>(Quantized+32768);
+        }
+        Result.SourceMode = TEXT("landscape_composite");
+    }
+    Result.ManagedR16 = EncodeR16(Managed);
+    return Result;
+}
+
 namespace
 {
 void WriteRegions(ALandscape* Terrain, FIntPoint Quads, double CellCm, const FGuid& LayerGuid,
@@ -376,6 +464,36 @@ FALCTTerrainResult UALCTTerrain::UpdateTerrain(ALandscape* Terrain, FIntPoint Qu
             WriteRegions(Terrain, Quads, CellCm, LayerGuid, Source, Samples, Samples, Result);
         }
     }
+    return Result;
+}
+
+FALCTTerrainResult UALCTTerrain::RestoreManualHeightmap(ALandscape* Terrain, FIntPoint Quads,
+    FVector Origin, double CellCm, const TArray<int32>& Managed, const TArray<int32>& Manual)
+{
+    FALCTTerrainResult Result;
+    if (!Terrain || !IsSandbox(Terrain->GetWorld()) || !IsValidGrid(Quads, CellCm, Manual))
+    {
+        Result.Error = TEXT("Restoring manual samples requires a new isolated ALCT Landscape and a matching R16 grid.");
+        return Result;
+    }
+    FGuid LayerGuid;
+    TArray<uint16> Source, Combined, BlankManual;
+    if (!ReadGrid(Terrain, Quads, Origin, CellCm, Managed, LayerGuid, Source, Combined, Result.Error, &BlankManual))
+    {
+        return Result;
+    }
+    TArray<int32> Final;
+    Final.Reserve(Managed.Num());
+    for (int32 Index = 0; Index < Managed.Num(); ++Index)
+    {
+        if (BlankManual[Index] != 32768 || Source[Index] != Managed[Index] || Combined[Index] != Managed[Index])
+        {
+            Result.Error = TEXT("The target already has sculpting or the managed height grid differs. Existing edits were retained.");
+            return Result;
+        }
+        Final.Add(FMath::Clamp(Managed[Index]+Manual[Index]-32768,0,65535));
+    }
+    WriteRegions(Terrain, Quads, CellCm, Terrain->GetEditLayerConst(1)->GetGuid(), BlankManual, Manual, Final, Result);
     return Result;
 }
 

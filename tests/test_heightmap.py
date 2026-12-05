@@ -7,10 +7,11 @@ from unittest.mock import patch
 from alct.blockout import BlockoutError, canonical
 from alct.editor import read_path
 from alct.geometry import blank, next_content
-from alct.heightfield import HEIGHT_ZERO, changed_region, generate, heights, import_r16
+from alct.heightfield import (HEIGHT_ZERO, changed_region, encode_heightmap, generate, ground_sampler, heights,
+                             import_r16, visible_heights)
 from alct_layout.author import author
 from alct_layout.design import DESIGN_CHECKS
-from alct_layout.graybox import layout_terrain
+from alct_layout.graybox import layout_terrain, read_level_terrain
 from alct_layout.scene import scene
 
 
@@ -76,3 +77,27 @@ class HeightmapTest(unittest.TestCase):
         self.assertEqual(len(scene(layout)["meshes"]["landscape"]["vertices"]), 64*64)
         with self.assertRaisesRegex(BlockoutError, "same R16 grid"):
             layout_terrain(layout, recipe={**SMALL, "origin_cm": [0,0,0]})
+
+    def test_roundtrip_keeps_managed_operations_and_previews_manual_sculpt(self):
+        layout=layout_terrain(read_path(ROOT/"examples"/"paper_layout.json"),recipe=SMALL,
+            patches=[{"mode":"raise","bounds":[5,7,10,12],"value_cm":23}])
+        before=layout["heightfield"]
+        managed=heights(canonical(before))
+        manual=[HEIGHT_ZERO]*len(managed)
+        manual[64*6+4]+=63
+        export={**before,"patches":[],"heightmap_r16":encode_heightmap(managed),
+                "manual_heightmap_r16":encode_heightmap(manual)}
+        roundtrip=read_level_terrain(layout,export)
+        field=roundtrip["heightfield"]
+        self.assertEqual(roundtrip["terrain_recipe"],SMALL)
+        self.assertEqual(field["patches"],before["patches"])
+        self.assertEqual(heights(canonical(field)),managed)
+        self.assertEqual(visible_heights(canonical(field))[64*6+4],managed[64*6+4]+63)
+        point=[SMALL["origin_cm"][0]+200,SMALL["origin_cm"][1]+300]
+        self.assertEqual(ground_sampler(field)(point)-ground_sampler(before)(point),63)
+        self.assertNotIn("manual_heightmap_r16",before)
+        # A terrain snapshot from a different managed raster supersedes the obsolete recipe and delta operations.
+        export["heightmap_r16"]=encode_heightmap([HEIGHT_ZERO]*len(managed))
+        imported=read_level_terrain(layout,export)
+        self.assertNotIn("terrain_recipe",imported)
+        self.assertEqual(imported["heightfield"]["patches"],[])

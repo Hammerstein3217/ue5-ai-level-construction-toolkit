@@ -84,6 +84,18 @@ class Editor:
     def receipt_path(self, package):
         return self.saved / "receipts" / (package.rsplit("/", 1)[-1] + ".json")
 
+    def read_landscape(self, package):
+        if not isinstance(package,str):
+            raise BlockoutError("INVALID_MAP", "Use a /Game/... long map package name.")
+        path=self.level_file(package)
+        if not path.is_file():
+            raise BlockoutError("MAP_NOT_FOUND", package)
+        before=file_hash(path)
+        report=self.run("read_landscape_heightmap",native_plugin=True,map=package,base_sha256=before)
+        if not path.is_file() or file_hash(path)!=before:
+            raise BlockoutError("STALE_STATE", "The level changed during Landscape readback. Save it and retry.")
+        return {**report,"map":package,"level_sha256":before}
+
     def source_state(self, plan):
         if plan["revision"] == 1:
             return None, None

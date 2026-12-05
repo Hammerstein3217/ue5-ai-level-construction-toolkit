@@ -4,6 +4,7 @@ import base64
 import binascii
 from copy import deepcopy
 from functools import lru_cache
+from hashlib import sha1
 import json
 import math
 import struct
@@ -33,6 +34,24 @@ def decode_heightmap(encoded, quads):
     if len(raw) != count * 2:
         fail("R16 must contain one little-endian uint16 per sample.")
     return raw
+
+
+def encode_heightmap(samples):
+    raw = struct.pack(f"<{len(samples)}H", *samples)
+    return base64.b64encode(raw).decode("ascii")
+
+
+def manual_samples(source):
+    if "manual_heightmap_r16" not in source:
+        return ()
+    raw = decode_heightmap(source["manual_heightmap_r16"], source["quads"])
+    return struct.unpack(f"<{len(raw)//2}H", raw)
+
+
+def manual_fingerprint(source):
+    if source and "manual_heightmap_r16" in source:
+        return sha1(decode_heightmap(source["manual_heightmap_r16"],source["quads"])).hexdigest().upper()
+    return None
 
 
 def generate(recipe):
@@ -95,7 +114,8 @@ def edit(content, kind, arguments):
     if kind == "terrain.create":
         if source is not None:
             fail("A document can contain one heightfield.")
-        if not fields(arguments, {"origin_cm", "quads", "cell_cm", "base_cm"}, {"heightmap_r16", "material_path"}):
+        if not fields(arguments, {"origin_cm", "quads", "cell_cm", "base_cm"},
+                      {"heightmap_r16", "manual_heightmap_r16", "material_path"}):
             fail("Invalid heightfield source fields.")
         if not vector(arguments["origin_cm"], 3, -1000000, 1000000):
             fail("Invalid terrain origin_cm.")
@@ -116,6 +136,10 @@ def edit(content, kind, arguments):
             if arguments["base_cm"] != 0:
                 fail("Use origin_cm Z for the elevation datum of an R16 source.")
             decode_heightmap(arguments["heightmap_r16"], quads)
+        if "manual_heightmap_r16" in arguments:
+            if "heightmap_r16" not in arguments:
+                fail("A manual edit layer needs an R16 base grid.")
+            decode_heightmap(arguments["manual_heightmap_r16"], quads)
         content["heightfield"] = {**deepcopy(arguments), "patches": []}
         return
     if source is None:
@@ -170,6 +194,16 @@ def heights(payload):
 
 
 @lru_cache(maxsize=8)
+def visible_heights(payload):
+    source=json.loads(payload)
+    managed=heights(payload)
+    manual=manual_samples(source)
+    if not manual:
+        return managed
+    return tuple(min(65535,max(0,a+b-HEIGHT_ZERO)) for a,b in zip(managed,manual))
+
+
+@lru_cache(maxsize=8)
 def checked_terrain(encoded):
     source = json.loads(encoded)
     content = {}
@@ -183,7 +217,7 @@ def checked_terrain(encoded):
 
 def terrain_source(source):
     if not fields(source, {"origin_cm", "quads", "cell_cm", "base_cm", "patches"},
-                  {"heightmap_r16", "material_path"}) or not isinstance(source["patches"], list):
+                  {"heightmap_r16", "manual_heightmap_r16", "material_path"}) or not isinstance(source["patches"], list):
         fail("Invalid source grid, anchor or patch list.")
     return checked_terrain(canonical(source))
 
@@ -217,7 +251,7 @@ def sample(source, xy_cm):
     ix, iy = min(qw - 1, math.floor(x)), min(qh - 1, math.floor(y))
     dx, dy = x - ix, y - iy
     stride = qw + 1
-    grid = heights(canonical(source))
+    grid = visible_heights(canonical(source))
     index = iy * stride + ix
     a, b = grid[index:index + 2]
     c, d = grid[index + stride:index + stride + 2]
@@ -235,7 +269,7 @@ def ground_sampler(source):
     if not source:
         return lambda p:None
     ox,oy,oz=source['origin_cm']; w,h=source['quads']; cell=source['cell_cm']
-    stride=w+1; grid=heights(canonical(source))
+    stride=w+1; grid=visible_heights(canonical(source))
     def at(p):
         x,y=(p[0]-ox)/cell,(p[1]-oy)/cell
         if not(0<=x<=w and 0<=y<=h):

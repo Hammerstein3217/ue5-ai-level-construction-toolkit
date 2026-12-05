@@ -104,6 +104,7 @@
         "cell_cm": {"type": "number", "minimum": 25, "maximum": 1000},
         "base_cm": {"type": "integer", "minimum": -32768, "maximum": 32767},
         "heightmap_r16": {"$ref": "#/$defs/r16"},
+        "manual_heightmap_r16": {"$ref": "#/$defs/r16"},
         "material_path": {"$ref": "#/$defs/asset"}
       }
     },

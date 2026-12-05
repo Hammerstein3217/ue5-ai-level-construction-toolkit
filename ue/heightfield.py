@@ -3,7 +3,7 @@
 import unreal as u
 
 from alct.blockout import BlockoutError, canonical
-from alct.heightfield import HEIGHT_ZERO, heights, same_grid
+from alct.heightfield import HEIGHT_ZERO, heights, manual_fingerprint, manual_samples, same_grid, terrain_source
 
 
 # The native writer verifies this ownership tag before touching the edit layer.
@@ -30,6 +30,25 @@ def layered(source):
 def layer_report(result):
     return {"manual_vertices": result.manual_vertices, "overlap_vertices": result.overlap_vertices,
             "manual_sha1": result.manual_sha1}
+
+
+def read_heightmap(actor):
+    backend=native(r16=True)
+    if not hasattr(backend,"export_heightmap"):
+        raise BlockoutError("NATIVE_MODULE_UNAVAILABLE", "Install ALCTEditor 0.6.0 or later to read saved terrain.")
+    snap=backend.export_heightmap(actor)
+    if snap.error:
+        raise BlockoutError("TERRAIN_READ_FAILED", snap.error)
+    source={"origin_cm":[snap.origin.x,snap.origin.y,snap.origin.z], "quads":[snap.quads.x,snap.quads.y],
+            "cell_cm":snap.cell_cm, "base_cm":0, "patches":[], "heightmap_r16":snap.managed_r16}
+    if snap.manual_r16:
+        source["manual_heightmap_r16"]=snap.manual_r16
+    material=actor.get_editor_property("landscape_material")
+    if material:
+        source["material_path"]=material.get_path_name().split(".")[0]
+    terrain_source(source)
+    return {"heightfield":source,"source_mode":snap.source_mode,"max_quantization_error_cm":snap.max_quantization_error_cm,
+            "manual_vertices":sum(s!=HEIGHT_ZERO for s in manual_samples(source)),"manual_sha1":manual_fingerprint(source)}
 
 
 def inspect_layered(old, new, actor, points=()):
@@ -66,16 +85,28 @@ def apply_heightfield(old, new, actor, owner, actors):
             raise BlockoutError("LANDSCAPE_FAILED", "Could not import the ALCT heightfield.")
         landscape.tags = [owner, TAG_HEIGHTFIELD]
         landscape.set_actor_label("ALCT Heightfield")
-        return {"mode": "native_r16_import" if layered(new) else "native_import", "changed_samples": len(samples)}
+        report={"mode": "native_r16_import" if layered(new) else "native_import", "changed_samples": len(samples)}
+        if manual:=manual_samples(new):
+            if not hasattr(backend,"restore_manual_heightmap"):
+                raise BlockoutError("NATIVE_MODULE_UNAVAILABLE", "Install ALCTEditor 0.6.0 or later to rebuild a saved sculpt layer.")
+            restored=backend.restore_manual_heightmap(landscape,*grid_args(new,samples),manual)
+            if restored.error or restored.changed_vertices!=sum(s!=HEIGHT_ZERO for s in manual):
+                raise BlockoutError("LANDSCAPE_FAILED",restored.error or "Manual R16 sample count differs.")
+            report.update(restored_manual_samples=restored.changed_vertices,manual_sha1=manual_fingerprint(new))
+        return report
     if layered(old) != layered(new) or not same_grid(old, new):
         raise BlockoutError("TERRAIN_GRID_CHANGED", "Use the existing Landscape grid, material and coordinates for a revision.")
     before = heights(canonical(old))
     changed = sum(a != b for a, b in zip(before, samples))
     if layered(new):
         inspection = inspect_layered(old, new, actor)
+        if (stamp:=manual_fingerprint(new)) and stamp!=inspection.manual_sha1:
+            raise BlockoutError("TERRAIN_MANUAL_SNAPSHOT_CHANGED", "Read this Level's saved manual sculpt again before rebuilding it.")
         if inspection.overlap_vertices:
             raise BlockoutError("TERRAIN_MANUAL_OVERLAP",
                                 f"The proposed change overlaps {inspection.overlap_vertices} manually sculpted samples. Refine the change bounds to keep their saved elevations.")
+        if not changed:
+            return {"mode":"manual_snapshot_recorded","changed_samples":0, **layer_report(inspection)}
         result = native().update_layered_terrain(actor, *grid_args(old, before), samples)
     else:
         result = native().update_terrain(actor, *grid_args(new, samples))

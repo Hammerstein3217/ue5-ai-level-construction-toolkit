@@ -29,7 +29,7 @@ OPS = {
     "object.delete": ({"target"}, set()),
     "mesh.move_vertices": ({"target", "shape_sha256", "indices", "delta_cm"}, set()),
     "mesh.split_face": ({"target", "shape_sha256", "index"}, set()),
-    "terrain.create": ({"origin_cm", "quads", "cell_cm", "base_cm"}, {"material_path", "heightmap_r16"}),
+    "terrain.create": ({"origin_cm", "quads", "cell_cm", "base_cm"}, {"material_path", "heightmap_r16", "manual_heightmap_r16"}),
     "terrain.replace_base": ({"heightmap_r16"}, set()),
     "terrain.patch": ({"mode", "bounds", "value_cm"}, {"falloff_cells"}),
 }
@@ -375,6 +375,8 @@ class GeometryDocument:
         if result.get("terrain_edits", {}).get("overlap_vertices"):
             fail("The change overlaps manual sculpting. Run the preview and refine the affected bounds.",
                  "TERRAIN_MANUAL_OVERLAP")
+        if result.get("terrain_edits",{}).get("stale_manual_snapshot"):
+            fail("Read this Level's saved manual sculpt again before rebuilding it.", "TERRAIN_MANUAL_SNAPSHOT_CHANGED")
 
         entry = {**result, "request_sha256": signature, "content": content, "cursor": cursor,
                  "source_revisions": source_revisions, "result": result}

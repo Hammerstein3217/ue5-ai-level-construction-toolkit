@@ -2,7 +2,8 @@
 
 from copy import deepcopy
 from alct.blockout import BlockoutError, canonical, fields
-from alct.heightfield import HEIGHT_ZERO, edit, generate, ground_sampler, heights, same_grid, terrain_source
+from alct.heightfield import (HEIGHT_ZERO, edit, generate, ground_sampler, heights, manual_samples, same_grid,
+                             terrain_source, visible_heights)
 
 
 def layout_terrain(layout, *, recipe=None, source=None, patches=None):
@@ -19,6 +20,8 @@ def layout_terrain(layout, *, recipe=None, source=None, patches=None):
             if "heightmap_r16" not in previous or not same_grid(previous, source):
                 raise BlockoutError("TERRAIN_GRID_CHANGED", "Use the same R16 grid, datum and XY spacing for a terrain revision.")
             source = {**source, "patches": previous["patches"]}
+            if "manual_heightmap_r16" in previous:
+                source.setdefault("manual_heightmap_r16", previous["manual_heightmap_r16"])
     else:
         source = previous
     if source is None:
@@ -39,14 +42,33 @@ def layout_terrain(layout, *, recipe=None, source=None, patches=None):
     return layout
 
 
+def read_level_terrain(layout, imported):
+    terrain_source(imported)
+    previous=layout.get("heightfield", {})
+    out={**layout}
+    if ("heightmap_r16" in previous and same_grid(previous,imported)
+            and heights(canonical(previous))==heights(canonical(imported))):
+        out["heightfield"]={k:v for k,v in previous.items() if k!="manual_heightmap_r16"}
+        if "manual_heightmap_r16" in imported:
+            out["heightfield"]["manual_heightmap_r16"]=imported["manual_heightmap_r16"]
+    else:
+        out["heightfield"]=imported
+        out.pop("terrain_recipe",None)
+    return out
+
+
 def terrain_preview(source):
     ox,oy,oz=source['origin_cm']; w,h=source['quads']; step=source['cell_cm']; stride=w+1
-    grid=heights(canonical(source))
+    grid=visible_heights(canonical(source))
     # Omit interior columns with no horizontal grade change. Keep excavation edges at native resolution.
     columns={0,w,*(min(w,i+8) for i in range(0,w,8))}
     if 'heightmap_r16' in source:
         # R16 can change at every sample. Allow a full-resolution preview on smaller maps.
         columns.update(range(0, w+1, 1 if w*h <= 64000 else 2))
+        for i,z in enumerate(manual_samples(source)):
+            if z!=HEIGHT_ZERO:
+                col=i%stride
+                columns.update((max(0,col-1),col,min(w,col+1)))
     for patch in source['patches']:
         a,_,b,_=patch['bounds']
         if patch.get('falloff_cells'):

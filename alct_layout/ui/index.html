@@ -104,7 +104,12 @@
     <label for="terrain-grid">顶点数（X Y）</label><input id="terrain-grid" type="text" inputmode="numeric" value="253 253">
     <label for="terrain-origin">原点（X Y Z，厘米）</label><input id="terrain-origin" type="text" value="0 0 0">
     <label for="terrain-cell">采样间距（厘米）</label><input id="terrain-cell" type="number" min="25" max="1000" step="any" value="100">
-    <div class="pair"><button id="terrain-export">导出底图</button><button id="terrain-import" class="primary">导入并预览</button></div>
+    <div class="pair"><button id="terrain-export">导出底图</button><button id="terrain-export-composed">导出合成图</button></div>
+    <button id="terrain-import" class="primary">导入并预览</button>
+    <label for="terrain-level">已保存的 UE Level 包路径</label>
+    <input id="terrain-level" type="text" spellcheck="false" placeholder="/Game/Levels/…">
+    <button id="terrain-read-level">从关卡读取地形</button>
+    <p id="terrain-status" role="status" hidden></p>
   </dialog>
 </body>
 </html>

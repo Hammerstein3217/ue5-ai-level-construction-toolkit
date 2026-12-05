@@ -159,6 +159,8 @@ class Builder:
                 raise BlockoutError("STALE_APPROVAL", "布局或磁盘关卡已变化，请重新预览和确认。")
             if preview.get("terrain_edits", {}).get("overlap_vertices"):
                 raise BlockoutError("TERRAIN_MANUAL_OVERLAP", "更新与手工雕刻区重叠。缩小或移动修改范围以保留原标高。")
+            if preview.get("terrain_edits",{}).get("stale_manual_snapshot"):
+                raise BlockoutError("TERRAIN_MANUAL_SNAPSHOT_CHANGED", "关卡中的手工地形和草案快照不同。请先重新读取该关卡。")
             workspace.recover_completed()
             if state != workspace.state():
                 raise BlockoutError("STALE_APPROVAL", "已恢复上次提交，请重新预览。")

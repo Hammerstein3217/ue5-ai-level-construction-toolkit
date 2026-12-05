@@ -80,6 +80,8 @@ $Info.example.id
 | `GET /api/workbench` | 返回工作台就绪信息及 `detail_kits` 尺寸与选项 |
 | `POST /api/detail-kits` | `{layout, detail_kits}`，返回带可编辑构件的 `{layout}`。可继续审查、预览及保存 |
 | `POST /api/terrain` | `{layout, recipe? , source? , patches?}`，用生成配方或 R16 数据建立地形，或追加局部补丁。返回布局和实际网格 |
+| `POST /api/terrain/read-level` | `{layout, map}`，读取已保存 Level 的原生 Landscape，返回作业 ID。完成后返回更新的 `layout`、手工采样数、源类型和关卡文件摘要 |
+| `POST /api/terrain/compose` | `{heightfield}`，返回组合底图、整地和手工层后的 16 位 `heightmap_r16` |
 | `POST /api/author` | `{brief, metrics, attachment?, current?}`，启动生成或返修，返回 `job` |
 | `POST /api/save` | `{layout}`，保存草案，返回本机路径和可直接打开的相对地址 `url` |
 | `GET /api/drafts` | 返回本工程已保存的 Paper Layout 草案列表 |
@@ -104,6 +106,8 @@ $Review | Select-Object passed, score
 `/api/detail-kits` 使用[同一套 ALCT 构件参数](geometry-workflow.md#生成灰盒构件)，每条额外填写 `region`。公寓模板按实际房间拆分走廊和楼板。默认 `entry: true`，入口在本地 `−Y`。长度和深度沿 `X`、`Y`，单层完成面为 Z。`room_regions` 可将 `fl`、`fr`、`rl`、`rr`、`hall`、`ent` 分别映射到草案中的前左、前右、后左、后右、走廊和门厅区域。`ent` 仅在有入口时生成。墙体沿用套件 ID，楼板追加 `_fl` 等后缀，屋面追加 `_roof`。`stair_opening` 可在走廊端部预留 300 × 160 cm 的真实洞口，楼梯、平台和护栏按现场空间设计。套件展开为普通可编辑结构，草案可通过现有入口重开。
 
 在新关卡的生成需求中写明地块尺寸、要保留的高低点和希望的水平采样间距，AI 可以提交高度图配方。工作台把配方烘焙为 16 位 R16 数据，连同配方保存入草案。在 **地形高度图** 中可导入外部 `.r16`、查看实际间距或导出当前底图。构建后的原生 Landscape 用 `ALCT_Manual` 层处理 UE 手工雕刻。地形重建的预览会指出手工采样和与本次修改重叠的采样。详细坐标、网格和写入规则见[高度图流程](geometry-workflow.md#16-位高度图与手工雕刻)。
+
+在 **地形高度图** 输入 UE 的 `/Game/...` 包路径，然后点 **从关卡读取地形**。该操作读取磁盘上已保存的高程，更新当前 Paper 预览。确认后可保存草稿，或通过 **预览构建** 将其写入新关卡。读取和保存草稿均与 UE 写入分开。ALCT 托管地形会分开保留生成层与手工层，Paper 预览和 **导出合成图** 显示两层的合成高程。支持范围与其他 Landscape 的量化方式见[高度图流程](geometry-workflow.md#16-位高度图与手工雕刻)。
 
 ## 5. 常见故障
 
