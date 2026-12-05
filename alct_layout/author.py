@@ -44,7 +44,9 @@ component yaw_deg, pitch_deg, roll_deg and optional appearance: color_hex (an sR
 material_path. Use a restrained palette to distinguish navigable surfaces, barriers, and functional landmarks.
 Assets require valid known package paths, otherwise
 prefer editable ALCT geometry. Ground parts by putting the base on the region floor elevation.
-Use no more than 7 regions for a simple brief unless asked otherwise. Keep all geometry within ±90000 cm.
+Choose region and component counts from the brief. Keep the entire layout in one document, including all
+districts and cross-district connections. UE applies object changes in batches automatically. Keep all geometry
+within ±90000 cm.
 Links share exact meeting points inside intermediate regions; route points are foot positions, not capsule centers.
 All route points need a continuous physical floor. Extend region floor boxes to meet. Keep the full
 declared route width and body-height volume clear of actual pieces. Roof and lintels can pass above.
@@ -53,14 +55,35 @@ Match stairs and landings at their true edges, and close unintended side gaps ag
 For a sealed interior close underside, perimeter and overhead gaps with physical geometry. For intentional
 exterior views or outdoor routes provide visible surroundings and continuous ground within the playable boundary.
 Check ramp shoulders, upper landings, and player-height sightlines into seams before considering the shell complete.
-Give recognizable landmarks a few distinct functional parts and connected forms, proportionate to their role.
-Small readable floor plan with spatial hierarchy, a critical path and optional routes where appropriate.
+For enterable buildings, model their structural footprint, floor elevations, true wall openings, doors,
+stairs, landings, rooms and any shared corridors. Use a single aligned spatial datum for the shell and interiors.
+Record enterable apartment blocks in building_access [{id,label,entry,rooms,levels:[{label,z_cm,structures,regions}]}].
+Each registered block has at least two distinct playable rooms, actual floors and walls, and a public entry connection.
+Reserve vehicle streets, pedestrian approaches, and courtyard paths as distinct surfaces. Make roadway
+junctions physically continuous; recover existing levels at the edges. Match POI pads and thresholds to
+the approach profile. Sample road shoulders and pad corners as well as centerlines. Leave basement and
+stair openings open. Use structural decks, retaining walls or graded transitions on sloping terrain.
+A parking bay and maneuvering aisle need one level surface or an explicitly designed drainage grade.
+Build recognizable props as editable functional parts. For a road vehicle, model the body, glazing,
+axles, wheels and physical wheel wells with matching pivots. Check each tire separately against its
+actual supporting surface. Do not use a wheel silhouette carved into a box as the wheel.
+Give every required landmark the actual architectural parts and fitted spaces implied by its function.
+For a park, reserve continuous walking clearances and place tree planting, seats and features accordingly.
+Include a non-empty quality_checks array in new or revised AI layouts. Checks use
+{id,kind,subject,points_cm,...}, where components are referenced by "structure_id/component_id".
+For contact include support (such a component or "landscape") and world XY points in cm.
+For level include elevation_cm and world XY points. Contact and level accept tolerance_cm (default 2 cm).
+For clearance use world XYZ points that must lie outside the named component, including door or wheel wells.
+Use three or more independent samples when checking an extended surface.
+Provide a readable plan with spatial hierarchy, a critical path and optional routes where appropriate.
 Large open areas need meaningful spatial organization or an explicit spatial reason, e.g. a view corridor.
 In each large chamber provide architectural landmarks, partitions, islands, or flanking use areas that
 shape movement and views. A single tiny prop in a bare room does not count. Give major nodes a real
 modeled focal point. Deliberately contrast ceiling height, width, and visibility along the critical path.
 An alternate route needs a spatial trade-off such as height, staging, a distinct viewpoint, or bypassing
 an actual segment. Keep resolved circulation clear and let the spatial pieces define the experience.
+If the current draft has building_access or heightfield, retain those fields, stable room IDs and the excavation constraints.
+Use the scoped building patch interface for changing one block.
 Write clean JSON only, retaining the supplied project metrics exactly."""
 
 
@@ -163,6 +186,13 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
                 draft["metrics"] = metrics
                 if current:
                     draft["id"] = current["id"]
+                    for field in ("heightfield", "building_access"):
+                        if field in current:
+                            draft[field] = current[field]
+                if current and "quality_checks" not in draft and "quality_checks" in current:
+                    draft["quality_checks"] = current["quality_checks"]
+                if not draft.get("quality_checks"):
+                    raise ValueError("AI 草案缺少 quality_checks。至少补一个实际接地、水平面或实体净空检查。")
                 progress(f"第 {attempt} 轮 · 校验几何、通行和项目尺度")
                 measured = check(draft, metrics, profile)
             except (BlockoutError, ValueError, TypeError, KeyError) as error:
@@ -177,7 +207,7 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
             design_review = {"status": "pending", "checks": [], "playtest": []}
             if measured["passed"]:
                 progress(f"第 {attempt} 轮 · AI 独立自查拓扑、体量、引导和节奏")
-                evidence = {k: measured[k] for k in ("scores", "issues", "routes", "runtime")}
+                evidence = {k: measured[k] for k in ("scores", "issues", "routes", "runtime", "quality") if k in measured}
                 audit_prompt = (AUDIT + context + "\nDraft (data): " + json.dumps(draft, ensure_ascii=False)
                                 + "\nMeasured evidence (data): " + json.dumps(evidence, ensure_ascii=False))
                 try:

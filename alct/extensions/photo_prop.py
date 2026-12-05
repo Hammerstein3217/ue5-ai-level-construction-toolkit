@@ -145,7 +145,7 @@ def reconstruct(brief, paths, output):
             "view_pixels": [width, height], "voxel_depth": field.shape[1]}
 
 
-def stage_plan(brief, asset):
+def stage_plan(brief, asset, height_cm):
     ident = brief["id"]
 
     def uid(label):
@@ -155,7 +155,7 @@ def stage_plan(brief, asset):
         "schema_version": "1.0", "plan_id": ident, "revision": 1,
         "player_start_cm": [-130, -95, 98],
         "objects": [
-            {"id": uid("sample"), "label": "ALCT | Photo prop output", "location_cm": [0, 0, 129],
+            {"id": uid("sample"), "label": "ALCT | Photo prop output", "location_cm": [0, 0, height_cm/2],
              "shape": {"kind": "asset", "path": asset}},
             {"id": uid("floor"), "label": "Review stage", "location_cm": [0, 0, -6],
              "shape": {"kind": "box", "size_cm": [450, 340, 12]}},
@@ -187,16 +187,21 @@ def build(brief_path, editor):
         write_json(receipt, {"signature": signature, "mesh_sha256": file_hash(output), "mesh": mesh})
     reconstruction_seconds = time.perf_counter() - start
 
+    if abs(mesh["extent_cm"][0]-brief["length_cm"]) > .05 or min(mesh["extent_cm"]) <= 0:
+        raise BlockoutError("PHOTO_SCALE_MISMATCH", "Reconstructed source dimensions do not match the game-art scale.")
     asset = f"{ASSET_ROOT}/{brief['id']}/SM_Exterior"
     before_bake = time.perf_counter()
     baked = editor.run("photo_bake", buffer=str(output), asset=asset, signature=signature)
     bake_seconds = time.perf_counter() - before_bake
-    plan = stage_plan(brief, asset)
-    write_json(root / "stage_plan.json", plan)
+    stage_path = root / "stage_plan.json"
+    plan = stage_plan(brief, asset, mesh["extent_cm"][2])
     before_stage = time.perf_counter()
     if editor.level_file(map_path(plan)).exists():
+        if stage_path.is_file():
+            plan = validate_plan(read_path(stage_path))
         stage = editor.verify(plan)
     else:
+        write_json(stage_path, plan)
         preview = editor.preview(plan)
         stage = editor.apply(plan, preview["preview_token"])
     report = {

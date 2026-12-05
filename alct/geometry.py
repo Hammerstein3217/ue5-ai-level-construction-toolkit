@@ -77,8 +77,8 @@ def validate_request(batch):
         fail("Invalid request_id.")
     if type(batch["expected_revision"]) is not int or not 0 <= batch["expected_revision"] < 999:
         fail("expected_revision must be from 0 to 998.")
-    if not isinstance(batch["ops"], list) or not 1 <= len(batch["ops"]) <= 200:
-        fail("Submit 1 to 200 operations.")
+    if not isinstance(batch["ops"], list) or not batch["ops"]:
+        fail("Submit at least one operation.")
 
 
 def source_shape(value):
@@ -178,8 +178,6 @@ def expanded_shape(payload):
 
 def compiled(document, revision, content):
     definitions, objects = content["definitions"], content["objects"]
-    if len(definitions) > 400:
-        fail("A geometry document supports at most 400 definitions.", "BUDGET_EXCEEDED")
     shapes = {name: expanded_shape(canonical(shape)) if shape["kind"] in KINDS else shape
               for name, shape in definitions.items()}
     for name, shape in shapes.items():

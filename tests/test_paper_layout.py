@@ -4,16 +4,20 @@ import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+from threading import Thread
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from alct.blockout import BlockoutError, change_summary
 from alct.editor import Editor, file_hash, read_path
 from alct.geometry import compiled, next_content
+from alct_layout.__main__ import Workbench
 from alct_layout.author import author
 from alct_layout.build import Builder
 from alct_layout.design import AGLS, DESIGN_CHECKS
-from alct_layout.model import compile_layout, geometry
+from alct_layout.model import compile_layout, component_alias, geometry
 from alct_layout.review import check
 from alct_layout.scene import preview_mesh, scene
 
@@ -24,6 +28,12 @@ ROOT = Path(__file__).resolve().parents[1]
 class PaperLayoutTest(unittest.TestCase):
     def setUp(self):
         self.layout = read_path(ROOT / "examples/paper_layout.json")
+
+    def measured_layout(self):
+        layout = copy.deepcopy(self.layout)
+        layout["quality_checks"] = [{"id":"approach_surface","kind":"level","subject":"approach_floor/body",
+                                      "points_cm":[[0,0],[150,70],[400,-70]],"elevation_cm":0}]
+        return layout
 
     def audit(self, revise=None):
         return {"checks": [
@@ -43,6 +53,80 @@ class PaperLayoutTest(unittest.TestCase):
         review = check(self.layout)
         self.assertTrue(review["passed"])
         self.assertEqual(review["routes"][0]["distance_m"], 34.79)
+
+    def test_large_draft_stays_whole_for_preview_review_and_save(self):
+        district = {"id": "district", "region": "approach", "label": "District edge", "intent": "Model distant infill",
+                    "role": "wall", "location_cm": [0, 0, 0], "components": [
+                        {"id": f"wall_{i}", "label": "Infill wall", "location_cm": [12000, 12000, 500],
+                         "shape": {"kind": "box", "size_cm": [100, 110 + i, 150]}}
+                        for i in range(405)
+                    ]}
+        self.layout["structures"].append(district)
+        content, plan = compile_layout(self.layout)
+        self.assertGreater(len(content["definitions"]), 400)
+        part_count = sum(len(row["components"]) for row in self.layout["structures"])
+        object_count = part_count + len(self.layout["structures"])
+        self.assertEqual(len(scene(self.layout)["instances"]), part_count)
+        review = check(self.layout)
+        self.assertTrue(review["passed"])
+        self.assertEqual(review["object_count"], object_count)
+        with TemporaryDirectory() as folder:
+            project = Path(folder) / "Paper.uproject"
+            project.touch()
+            builder = Builder(Editor(project, None))
+            self.assertEqual(read_path(Path(builder.save(self.layout))), self.layout)
+            preview = builder.preview(self.layout, "/Game/Tests/LargePaper", "new")
+            self.assertLess(preview["performance"]["ue_actors"], object_count)
+            self.layout["ue_build_profile"] = "individual"
+            individual = builder.preview(self.layout, "/Game/Tests/LargePaper", "new")
+        self.assertEqual(individual["write_batches"], [200, 200, object_count - 400])
+
+        last_batch_aliases = {obj["label"] for obj in plan["objects"][400:]}
+        blocker = next(part for part in district["components"]
+                       if component_alias(district["id"], part["id"]) in last_batch_aliases)
+        link = self.layout["connections"][0]
+        a, b = link["points_cm"][:2]
+        blocker["location_cm"] = [(x + y) / 2 for x, y in zip(a, b)]
+        blocker["location_cm"][2] += 60
+        issues = check(self.layout)["issues"]
+        self.assertTrue(any(row["code"] == "ROUTE_OBSTRUCTION" and row["id"] == link["id"]
+                            and row["actual"]["component"] == blocker["id"] for row in issues))
+
+    def test_saved_draft_api_lists_and_reopens_only_project_layouts(self):
+        with TemporaryDirectory() as folder:
+            project = Path(folder) / "Paper.uproject"
+            project.touch()
+            editor = Editor(project, None)
+            with Workbench(0, editor) as app:
+                Thread(target=app.serve_forever, kwargs={"poll_interval": .02}, daemon=True).start()
+                try:
+                    def request(path, data=None, *, auth=True):
+                        headers = {"Origin": app.origin, "Content-Type": "application/json"}
+                        if auth:
+                            headers["X-ALCT-Key"] = app.key
+                        body = json.dumps(data).encode() if data is not None else None
+                        with urlopen(Request(app.origin + path, data=body, headers=headers), timeout=3) as response:
+                            return json.load(response)
+
+                    self.assertEqual(request("/api/drafts"), {"drafts": []})
+                    saved = request("/api/save", {"layout": self.layout})
+                    ident = self.layout["id"]
+                    self.assertEqual(saved["url"], "/?draft=" + ident)
+                    drafts_dir = Path(saved["path"]).parent
+                    (drafts_dir / "manifest.json").write_text('{"files": []}', encoding="utf-8")
+                    (drafts_dir / "broken.json").write_text('invalid', encoding="utf-8")
+                    self.assertEqual([d["id"] for d in request("/api/drafts")["drafts"]], [ident])
+                    self.assertEqual(request("/api/drafts/" + ident)["layout"], self.layout)
+                    self.assertFalse((project.parent / "Content").exists())
+                    for endpoint,auth,code in [("/api/drafts",False,403),
+                        ("/api/drafts/" + ident,False,403), ("/api/drafts/absent",True,404),
+                        ("/api/drafts/%2e%2e%2fother",True,400)]:
+                        with self.assertRaises(HTTPError) as caught:
+                            request(endpoint, auth=auth)
+                        self.assertEqual(caught.exception.code, code)
+                finally:
+                    app.shutdown()
+                    app.pool.shutdown()
 
     def test_component_color_roundtrips_and_changes_only_appearance(self):
         content, first = compile_layout(self.layout)
@@ -134,9 +218,10 @@ class PaperLayoutTest(unittest.TestCase):
         self.assertTrue(any(i["code"] == "EMPTY_SPAN" and i["id"] == "junction" for i in report["issues"]))
 
     def test_failed_layout_goes_back_to_author_with_issue_and_target(self):
-        failed = copy.deepcopy(self.layout)
+        draft = self.measured_layout()
+        failed = copy.deepcopy(draft)
         failed["connections"][0]["width_cm"] = 30
-        drafts = iter((failed, self.layout, self.audit()))
+        drafts = iter((failed, draft, self.audit()))
         prompts = []
 
         def fake_cli(args, **kwargs):
@@ -157,9 +242,10 @@ class PaperLayoutTest(unittest.TestCase):
         self.assertIn("independent paper design review", prompts[2])
 
     def test_design_feedback_triggers_revision_even_when_geometry_passes(self):
-        updated = copy.deepcopy(self.layout)
+        draft = self.measured_layout()
+        updated = copy.deepcopy(draft)
         updated["intent"] += " The inlet marker visibly establishes the main axis."
-        drafts = iter((self.layout, self.audit("wayfinding"), updated, self.audit()))
+        drafts = iter((draft, self.audit("wayfinding"), updated, self.audit()))
         prompts = []
 
         def fake_author(args, folder, output, prompt):
@@ -176,7 +262,7 @@ class PaperLayoutTest(unittest.TestCase):
         self.assertEqual(result["review"]["design_review"]["status"], "passed")
 
     def test_design_audit_blocks_same_snapshot_in_builder_after_reload(self):
-        draft = copy.deepcopy(self.layout)
+        draft = self.measured_layout()
         audit = self.audit("wayfinding")
         with (patch("alct_layout.author.shutil.which", return_value="codex"),
               patch("alct_layout.author.ask_codex", side_effect=[draft, audit])):

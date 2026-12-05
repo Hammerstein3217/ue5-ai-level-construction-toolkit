@@ -19,9 +19,10 @@ def blockout_parser(subcommands):
     parser.add_argument("--project", default=os.environ.get("ALCT_PROJECT"))
     parser.add_argument("--editor", default=os.environ.get("ALCT_EDITOR"))
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ("validate", "preview", "apply", "verify"):
+    for action in ("validate", "preview", "apply", "verify", "quality"):
         command = commands.add_parser(action)
         command.add_argument("file", help="Plan JSON file, or - for stdin")
+        command.add_argument("--checks", required=action == "quality", help="Contact, level and clearance samples JSON")
         if action in ("preview", "apply"):
             command.add_argument("--details", action="store_true", help="Include every change ID")
         if action == "apply":
@@ -51,10 +52,20 @@ def run_blockout(args):
             raise BlockoutError("MAP_NOT_FOUND", args.map)
         return editor.run("inspect", map=args.map, offset=args.offset, limit=args.limit, bounds_cm=box)
     plan = validate_plan(read(args.file))
+    quality = None
+    if args.checks:
+        from .quality import evaluate_checks
+
+        quality = evaluate_checks(plan, read(args.checks))
+        if args.action == "quality":
+            return quality
+        if not quality["passed"]:
+            failed = next(row for row in quality["checks"] if not row["passed"])
+            raise BlockoutError("QUALITY_CHECK_FAILED", "Geometry samples failed. Run blockout quality for details.", failed["id"])
     if plan.get("backend") == "geometry" and args.action in {"preview", "apply"}:
         raise BlockoutError("UNSUPPORTED_CAPABILITY", "Write geometry revisions through geometry execute.")
     if args.action == "validate":
-        return {"map": map_path(plan), "actor_count": len(plan["objects"])}
+        return {"map": map_path(plan), "actor_count": len(plan["objects"]), **({"quality": quality} if quality else {})}
     editor = Editor(args.project or default_project(), args.editor)
     if args.action == "preview":
         return editor.preview(plan, args.details)
@@ -161,7 +172,8 @@ def main():
                 "ue_bridge": True,
                 "apply": True,
                 "blockout": {
-                    "commands": ["validate", "preview", "inspect", "apply", "verify", "probe"],
+                    "commands": ["validate", "preview", "inspect", "apply", "verify", "probe", "quality"],
+                    "quality_checks": ["contact", "level", "clearance"],
                     "backend": "UE 5.8 AGLS Windows commandlet",
                     "shapes": list(SHAPES),
                     "object_features": ["three_axis_rotation", "extrusion_holes", "attachments", "material_override",
@@ -172,7 +184,8 @@ def main():
                 "level_plan_apply": False,
             })
         elif args.command == "blockout":
-            result.update(ok=True, data=run_blockout(args))
+            data = run_blockout(args)
+            result.update(ok=data["passed"] if args.action == "quality" else True, data=data)
         elif args.command == "geometry":
             result.update(ok=True, data=run_geometry(args))
         elif args.command == "photo-prop":

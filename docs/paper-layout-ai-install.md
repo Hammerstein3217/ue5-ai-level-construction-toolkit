@@ -78,7 +78,9 @@ $Info.example.id
 | `POST /api/review` | `{layout}`，返回 `passed`、`score` 与问题清单 |
 | `POST /api/scene` | `{layout}`，返回用于预览的网格和实例 |
 | `POST /api/author` | `{brief, metrics, attachment?, current?}`，启动生成或返修，返回 `job` |
-| `POST /api/save` | `{layout}`，保存草案并返回本机路径 |
+| `POST /api/save` | `{layout}`，保存草案，返回本机路径和可直接打开的相对地址 `url` |
+| `GET /api/drafts` | 返回本工程已保存的 Paper Layout 草案列表 |
+| `GET /api/drafts/{id}` | 返回指定的草案 `{layout}` |
 | `POST /api/preview` | `{layout, map, mode}`，返回变更数及 `approval`，本步不写 Level |
 | `POST /api/build` | 用户确认后提交 `{layout, map, mode, approval}`，返回 `job` |
 | `GET /api/job/{job}` | 轮询 `running`、`done` 或 `failed`。构建任务提供当前阶段及结果或错误 |

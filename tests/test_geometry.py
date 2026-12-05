@@ -1,8 +1,8 @@
 import unittest
 
-from alct.blockout import BlockoutError, canonical, digest
+from alct.blockout import BlockoutError, canonical, change_summary, digest, object_write_batches
 from alct.evaluator import evaluate
-from alct.geometry import blank, next_content
+from alct.geometry import blank, compiled, next_content
 from alct.heightfield import HEIGHT_ZERO, heights, sample
 
 
@@ -16,6 +16,22 @@ def change(content, request, *operations):
 
 
 class GeometryTests(unittest.TestCase):
+    def test_large_geometry_request_batches_only_changed_objects(self):
+        definition = {"op": "shape.define", "id": "block", "shape": {"kind": "box", "size_cm": [50, 50, 50]}}
+        creates = [{"op": "object.create", "id": f"block_{i}", "definition": "block", "location_cm": [i * 100, 0, 0]}
+                   for i in range(230)]
+        state = change(blank(), "large", definition, *creates)
+        first = compiled("unit", 1, state)
+        self.assertEqual([len(batch) for batch in object_write_batches(first, change_summary(None, first))], [200, 30])
+
+        revised = change(state, "revision", {"op": "object.delete", "target": "block_228"},
+                         {"op": "object.transform", "target": "block_229", "set": {"location_cm": [0, 100, 0]}})
+        second = compiled("unit", 2, revised)
+        batch, = object_write_batches(second, change_summary(first, second))
+        self.assertEqual(batch[0], (state["objects"]["block_228"]["uuid"], None))
+        self.assertEqual(batch[1][0], state["objects"]["block_229"]["uuid"])
+        self.assertEqual(batch[1][1]["location_cm"], [0, 100, 0])
+
     def test_patch_by_uuid_isolated_and_source_retained(self):
         state = change(blank(), "initial",
                        {"op": "shape.define", "id": "common", "shape": {"kind": "sphere", "radius_cm": 80}},

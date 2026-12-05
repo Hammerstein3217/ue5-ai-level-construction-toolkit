@@ -19,7 +19,7 @@
     "backend": {"const": "geometry"},
     "heightfield": {"$ref": "geometry-2.0.json#/$defs/heightfield"},
     "objects": {
-      "type": "array", "maxItems": 200,
+      "type": "array",
       "items": {
         "type": "object", "additionalProperties": false,
         "required": ["id", "label", "location_cm", "shape"],

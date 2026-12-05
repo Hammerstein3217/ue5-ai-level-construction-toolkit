@@ -9,7 +9,8 @@ import unreal as u
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from alct.blockout import GEOMETRY_MAP, BlockoutError, change_summary, digest, map_path, validate_plan
+from alct.blockout import (GEOMETRY_MAP, BlockoutError, change_summary, digest, map_path,
+                          object_batches, object_write_batches, validate_plan)
 from alct.editor import Editor, file_hash, read_path, terrain_transition, write_json
 from blockout_color import checked_color, ensure_colors, material_path
 from profile_geometry import build_profile, check_profile_collision, profile_bounds
@@ -360,10 +361,11 @@ def check_workspace(world, members, custom=False):
                 "EXTERNAL_EDIT", f"Actor outside the shared ALCT map index: {actor.get_name()}.")
 
 
-def check_world(world, plan, terrain=None, workspace=False, package=None):
+def check_world(world, plan, terrain=None, workspace=False, package=None, recorded_sha256=None):
     settings = world.get_world_settings()
     prefix = PLAN + (plan["plan_id"] + ":" if workspace else "")
-    require(prefix + digest(plan) in tags(settings), "PLAN_MISMATCH", "Map does not record this exact plan.")
+    require(prefix + (recorded_sha256 or digest(plan)) in tags(settings),
+            "PLAN_MISMATCH", "Map does not record this exact plan.")
     require(world_partition(world) == "unpartitioned", "UNSUPPORTED_CAPABILITY", "World Partition writes are unavailable.")
     geometry = plan.get("backend") == "geometry"
     if not geometry:
@@ -471,6 +473,81 @@ def protected_actors(world, plan_id):
     }
 
 
+def inspect_paper_changes(editor, job):
+    source = editor.level_file(job["map"])
+    require(source.is_file() and file_hash(source) == job["base_sha256"], "STALE_STATE", str(source))
+    plan = validate_plan(job["plan"])
+    world = load_level(editor, job["map"])
+    check_workspace(world, job["workspace"], True)
+    owner = OWNER + plan["plan_id"]
+    expected = {obj["id"]: obj for obj in plan["objects"]}
+    candidates = {}
+    duplicates = []
+    external = 0
+    for actor in actor_subsystem().get_all_level_actors():
+        if actor == world.get_world_settings():
+            continue
+        present = tags(actor)
+        if owner not in present:
+            external += 1
+            continue
+        keys = [tag[len(OBJECT):] for tag in present if tag.startswith(OBJECT)]
+        if not keys and any(tag.startswith(BASE) for tag in present):
+            continue
+        require(len(keys) == 1 and keys[0] in expected, "MANUAL_EDIT_CONFLICT",
+                f"Unrecognized ALCT ownership tags on {actor.get_actor_label()}.")
+        candidates.setdefault(keys[0], []).append(actor)
+    selected = {}
+    for ident, actors in candidates.items():
+        if len(actors) > 1:
+            originals = [actor for actor in actors if actor.get_actor_label() == expected[ident]["label"]]
+            require(len(originals) == 1, "MANUAL_EDIT_CONFLICT",
+                    f"Choose a unique original among copies of {expected[ident]['label']}.", ident)
+            actor = originals[0]
+            duplicates.extend({"name": copy.get_name(), "id": ident} for copy in actors if copy != actor)
+        else:
+            actor = actors[0]
+        selected[ident] = actor
+    by_actor = {actor.get_name(): ident for ident, actor in selected.items()}
+    overrides = {}
+    for ident, obj in expected.items():
+        actor = selected.get(ident)
+        if actor is None:
+            overrides[ident] = None
+            continue
+        require(isinstance(actor, mesh_class(obj)) and actor.get_actor_label() == obj["label"]
+                and matches(as_list(actor.get_actor_scale3d()), [1, 1, 1], .001),
+                "MANUAL_EDIT_CONFLICT", f"Unsupported class, rename or scaling on {obj['label']}.", ident)
+        parent = actor.get_attach_parent_actor()
+        parent_id = by_actor.get(parent.get_name()) if parent else None
+        require(not parent or parent_id is not None, "MANUAL_EDIT_CONFLICT",
+                f"Preserving this attachment requires an ALCT parent: {obj['label']}.", ident)
+        if parent:
+            root = actor.get_editor_property("root_component")
+            loc = root.get_editor_property("relative_location")
+            rot = root.get_editor_property("relative_rotation")
+        else:
+            loc, rot = actor.get_actor_location(), actor.get_actor_rotation()
+        if (parent_id != obj.get("parent_id") or not matches(as_list(loc), obj["location_cm"], .005)
+                or not same_rotation(rot, rotation(obj))):
+            overrides[ident] = {"location_cm": [round(value, 5) for value in as_list(loc)],
+                                "yaw_deg": rot.yaw, "pitch_deg": rot.pitch, "roll_deg": rot.roll,
+                                "parent_uuid": parent_id}
+    require(file_hash(source) == job["base_sha256"], "STALE_STATE", str(source))
+    return {"overrides": overrides, "duplicates": sorted(duplicates, key=lambda row: row["name"]),
+            "external_actors": external}
+
+
+def preserve_ue_copies(world, owner, duplicates):
+    by_name = {actor.get_name(): actor for actor in actor_subsystem().get_all_level_actors()}
+    for row in duplicates:
+        actor = by_name.get(row["name"])
+        key = OBJECT + row["id"]
+        require(actor and actor != world.get_world_settings() and owner in tags(actor) and key in tags(actor),
+                "STALE_STATE", f"UE copy changed after preview: {row['name']}.")
+        actor.tags = [tag for tag in tags(actor) if tag not in (owner, key)]
+
+
 def apply(editor, job):
     plan = validate_plan(job["plan"])
     geometry = plan.get("backend") == "geometry"
@@ -494,7 +571,10 @@ def apply(editor, job):
     if base:
         source = target if workspace else editor.level_file(map_path(previous))
         require(file_hash(source) == base, "STALE_STATE", str(source))
-        if custom_package:
+        # Native Landscape creation and editing require an isolated temporary world.
+        heightfield_changed = (previous or {}).get("heightfield") != plan.get("heightfield")
+        reconcile = job.get("reconcile")
+        if custom_package and not heightfield_changed and not reconcile:
             world = load_level(editor, package)
         else:
             world = u.EditorLoadingAndSavingUtils.new_map_from_template(str(source), False)
@@ -505,7 +585,11 @@ def apply(editor, job):
             require(not discover(world, plan["plan_id"])[0], "OWNERSHIP_CONFLICT",
                     "The target already has objects with this layout ID.")
         if previous:
-            check_world(world, previous, old_terrain, workspace, custom_package)
+            if reconcile:
+                require(custom_package, "MANUAL_EDIT_CONFLICT", "Manual reconciliation needs an existing Paper target.")
+                preserve_ue_copies(world, OWNER + plan["plan_id"], reconcile["duplicates"])
+            check_world(world, previous, old_terrain, workspace, custom_package,
+                        members[plan["plan_id"]] if reconcile else None)
     else:
         world = u.EditorLoadingAndSavingUtils.new_blank_map(False)
         require(world is not None, "LOAD_FAILED", "UE could not create a blank map.")
@@ -519,6 +603,9 @@ def apply(editor, job):
                 init_world(world, {"plan_id": WORKSPACE_SETUP}, None)
             folder = "ALCT/" + plan["plan_id"].removeprefix("geo_")
             delta = change_summary(previous, plan)
+            unchanged = set(delta["unchanged"])
+            updated = set(delta["update"])
+            rebuilt = set(delta["rebuild"])
             actors, support, _ = discover(world, plan["plan_id"])
             terrain_write = None
             heightfield_write = None
@@ -538,37 +625,38 @@ def apply(editor, job):
                 if workspace and "heightfield" in plan:
                     _, updated_support, _ = discover(world, plan["plan_id"])
                     updated_support[TAG_HEIGHTFIELD].set_folder_path(folder)
-            for ident in delta["remove"]:
-                require(actor_subsystem().destroy_actor(actors[ident]), "DELETE_FAILED", ident, ident)
             spawn_point = player_start(plan, new_terrain)
             if previous and not geometry and player_start(previous, old_terrain) != spawn_point:
                 support[TAG_START].set_actor_location(u.Vector(*spawn_point), False, True)
             old_objects = {obj["id"]: obj for obj in previous["objects"]} if previous else {}
-            for obj in plan["objects"]:
-                ident = obj["id"]
-                if ident in delta["unchanged"]:
-                    continue
-                if ident in delta["update"]:
-                    actor = actors[ident]
-                    update_transform(actor, obj)
-                    path = material_path(obj)
-                    if path != material_path(old_objects[ident]):
-                        mesh_component(actor).set_material(0, assets.get(path))
-                    continue
-                actor = actors.get(ident)
-                if actor is not None and not isinstance(actor, mesh_class(obj)):
-                    require(actor_subsystem().destroy_actor(actor), "DELETE_FAILED", obj["label"], ident)
-                    actor = None
-                if actor and not material_path(obj) and material_path(old_objects[ident]):
-                    mesh_component(actor).set_material(0, None)
-                actors[ident] = build_actor(actor, obj, assets, plan["plan_id"])
-                if workspace:
-                    actors[ident].set_folder_path(folder)
-            for obj in plan["objects"]:
-                ident = obj["id"]
-                parent = obj.get("parent_id")
-                if ident not in delta["unchanged"] or parent in delta["rebuild"]:
-                    apply_attachment(actors[ident], obj, actors)
+            write_batches = []
+            for batch in object_write_batches(plan, delta):
+                write_batches.append(len(batch))
+                for ident, obj in batch:
+                    if obj is None:
+                        require(actor_subsystem().destroy_actor(actors.pop(ident)), "DELETE_FAILED", ident, ident)
+                        continue
+                    if ident in updated:
+                        actor = actors[ident]
+                        update_transform(actor, obj)
+                        path = material_path(obj)
+                        if path != material_path(old_objects[ident]):
+                            mesh_component(actor).set_material(0, assets.get(path))
+                        continue
+                    actor = actors.get(ident)
+                    if actor is not None and not isinstance(actor, mesh_class(obj)):
+                        require(actor_subsystem().destroy_actor(actor), "DELETE_FAILED", obj["label"], ident)
+                        actor = None
+                    if actor and not material_path(obj) and material_path(old_objects[ident]):
+                        mesh_component(actor).set_material(0, None)
+                    actors[ident] = build_actor(actor, obj, assets, plan["plan_id"])
+                    if workspace:
+                        actors[ident].set_folder_path(folder)
+            # A parent can be written in a later batch than its children.
+            attachments = [obj for obj in plan["objects"] if obj["id"] not in unchanged or obj.get("parent_id") in rebuilt]
+            for batch in object_batches(attachments):
+                for obj in batch:
+                    apply_attachment(actors[obj["id"]], obj, actors)
             settings = world.get_world_settings()
             marker = PLAN + (plan["plan_id"] + ":" if workspace else "")
             settings.tags = [tag for tag in tags(settings) if not tag.startswith(marker)] + [marker + digest(plan)]
@@ -578,6 +666,7 @@ def apply(editor, job):
                 require(protected_actors(world, plan["plan_id"]) == protected, "EXTERNAL_EDIT",
                         "A protected actor would change. This layout was not saved.")
             report = check_world(world, plan, new_terrain, workspace, custom_package)
+            report["write_batches"] = write_batches
             if terrain_write is not None:
                 report["terrain_write"] = terrain_write
             if heightfield_write is not None:
@@ -706,6 +795,8 @@ def dispatch(job):
         return check_world(world, plan, terrain, members is not None, custom_package)
     if action == "inspect":
         return inspect_world(load_level(editor, job["map"]), job)
+    if action == "inspect_paper_changes":
+        return inspect_paper_changes(editor, job)
     if action == "paper_metrics":
         pawn_path = job["pawn_path"]
         require(pawn_path.startswith(("/Game/", "/Script/")), "INVALID_ASSET", "Expected a project pawn class.")

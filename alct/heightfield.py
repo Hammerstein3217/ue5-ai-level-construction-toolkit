@@ -5,6 +5,8 @@ from functools import lru_cache
 import json
 import math
 
+from .blockout import canonical
+
 
 HEIGHT_ZERO = 32768
 GRID_SIZES = (63, 126, 189, 252)
@@ -105,3 +107,23 @@ def sample(source, xy_cm):
             "height_cm": oz + south + (north - south) * dy - HEIGHT_ZERO,
             "normal": [-gx / length, -gy / length, 1 / length],
             "slope_deg": math.degrees(math.atan(math.hypot(gx, gy)))}
+
+
+def ground_sampler(source):
+    if not source:
+        return lambda p:None
+    ox,oy,oz=source['origin_cm']; w,h=source['quads']; cell=source['cell_cm']
+    stride=w+1; grid=heights(canonical(source))
+    def at(p):
+        x,y=(p[0]-ox)/cell,(p[1]-oy)/cell
+        if not(0<=x<=w and 0<=y<=h):
+            return None
+        ix,iy=min(w-1,math.floor(x)),min(h-1,math.floor(y))
+        dx,dy=x-ix,y-iy; i=iy*stride+ix
+        a,b,c,d=grid[i],grid[i+1],grid[i+stride],grid[i+stride+1]
+        # Match the split grid triangles used by the Landscape surface.
+        value=a+dx*(b-a)+dy*(d-b) if dx>=dy else a+dy*(c-a)+dx*(d-c)
+        # The alternative diagonal can differ at excavation edges. Return its conservative upper bound too.
+        other=a+dx*(b-a)+dy*(c-a) if dx+dy<=1 else d+(1-dx)*(c-d)+(1-dy)*(b-d)
+        return max(value,other)+oz-HEIGHT_ZERO
+    return at

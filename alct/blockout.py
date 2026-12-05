@@ -1,4 +1,4 @@
-"""Validate and compare the bounded, single-map AGLS blockout format."""
+"""Validate and compare complete single-map AGLS blockout plans."""
 
 import hashlib
 import json
@@ -9,6 +9,7 @@ import uuid
 
 MAP_ROOT = "/Game/Levels/Testing/ALCT"
 GEOMETRY_MAP = MAP_ROOT + "/ALCT_Objects"
+OBJECT_BATCH_SIZE = 200
 SLUG = re.compile(r"[a-z][a-z0-9_]{0,47}")
 ASSET_PATH = re.compile(r"/[A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)+")
 COLOR_HEX = re.compile(r"#[0-9A-Fa-f]{6}")
@@ -207,9 +208,10 @@ def validate_plan(plan):
         fail("The geometry backend accepts standalone geometry documents.")
     if "heightfield" in plan and not geometry:
         fail("A generic heightfield requires the geometry backend.")
-    minimum_objects = 0 if "terrain" in plan or geometry else 1
-    if not isinstance(plan["objects"], list) or not minimum_objects <= len(plan["objects"]) <= 200:
-        fail(f"objects must contain between {minimum_objects} and 200 entries.")
+    if not isinstance(plan["objects"], list):
+        fail("objects must be an array.")
+    if not plan["objects"] and not ("terrain" in plan or geometry):
+        fail("A blockout plan without terrain must contain at least one object.")
     if "terrain" in plan:
         from .terrain import validate_terrain
 
@@ -323,6 +325,18 @@ def change_summary(previous, plan):
             operation = "unchanged"
         delta[operation].append(ident)
     return delta
+
+
+def object_batches(rows):
+    for start in range(0, len(rows), OBJECT_BATCH_SIZE):
+        yield rows[start:start + OBJECT_BATCH_SIZE]
+
+
+def object_write_batches(plan, changes):
+    unchanged = set(changes["unchanged"])
+    writes = [(ident, None) for ident in changes["remove"]]
+    writes.extend((obj["id"], obj) for obj in plan["objects"] if obj["id"] not in unchanged)
+    return object_batches(writes)
 
 
 def compact_changes(delta, details=False):

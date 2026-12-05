@@ -123,12 +123,29 @@ class Handler(BaseHTTPRequestHandler):
         if path in ASSETS:
             name, mime = ASSETS[path]
             self.send(200, (UI / name).read_bytes(), mime)
+        elif path == "/api/workbench":
+            with self.server.job_lock:
+                jobs = sum(job["status"] == "running" for job in self.server.jobs.values())
+            self.send(200, {"active_jobs": jobs, "graybox": True, "manual_reconcile": True, "quality_checks": True})
         elif path == "/api/start":
             self.send(200, {"key": self.server.key, "project": self.server.editor.project.stem,
                             "example": self.server.demo, "metrics": self.server.metrics,
                             "pawn_path": AGLS_PAWN if (self.server.editor.project.parent / "Content"
                                                      / (AGLS_PAWN.removeprefix("/Game/") + ".uasset")).is_file()
                             else "", "shared": GEOMETRY_MAP})
+        elif path == "/api/drafts" or path.startswith("/api/drafts/"):
+            if self.headers.get("X-ALCT-Key") != self.server.key:
+                self.send(403, {"error": {"message": "请从本地工作台打开草案。"}})
+                return
+            builder = self.server.builder
+            try:
+                result = ({"drafts": builder.list_drafts()} if path == "/api/drafts"
+                          else {"layout": builder.load_draft(path.removeprefix("/api/drafts/"))})
+            except BlockoutError as error:
+                code = 404 if error.details["code"] == "DRAFT_NOT_FOUND" else 400
+                self.send(code, {"error": error.details})
+            else:
+                self.send(200, result)
         elif path.startswith("/api/job/") and self.headers.get("X-ALCT-Key") == self.server.key:
             with self.server.job_lock:
                 state = dict(self.server.jobs.get(path.removeprefix("/api/job/"), {}))
@@ -165,7 +182,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/scene":
             return scene(data["layout"])
         if path == "/api/save":
-            return {"path": builder.save(data["layout"])}
+            layout = data["layout"]
+            return {"path": builder.save(layout), "url": "/?draft=" + layout["id"]}
+        if path == "/api/building-patch":
+            from .graybox import merge_building
+            layout = merge_building(data["layout"], data["patch"])
+            return {"layout": layout, "review": builder.review(layout)}
         if path == "/api/preview":
             return builder.preview(data["layout"], data["map"], data["mode"])
         if path == "/api/author":

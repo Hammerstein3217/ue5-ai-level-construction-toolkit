@@ -2,15 +2,17 @@
 
 import os
 
-from alct.blockout import GEOMETRY_MAP, BlockoutError, change_summary, digest
+from alct.blockout import GEOMETRY_MAP, BlockoutError, change_summary, digest, object_write_batches
 from alct.editor import read_path, write_json
 from alct.evaluator import ENGINE_VERSION
 from alct.geometry import compiled
+from alct.reconcile import apply_overrides, extract_cluster_sources, merge_overrides
 from alct.workspace import GeometryWorkspace
 
 from .design import combine_review
-from .model import compile_layout
+from .model import compile_layout, identifier
 from .review import check
+from .ue_cluster import cluster
 
 
 class Builder:
@@ -32,6 +34,21 @@ class Builder:
         path = self.audit_path(result["source_sha256"])
         return combine_review(result, read_path(path) if path.is_file() else None)
 
+    def build_profile(self, layout):
+        explicit = layout.get("ue_build_profile")
+        if explicit is not None:
+            return explicit
+        path = self.editor.saved / "paper_layout" / "build_profiles.json"
+        if not path.is_file():
+            return "auto"
+        profiles = read_path(path)
+        if not isinstance(profiles, dict):
+            raise BlockoutError("INVALID_BUILD_PROFILE", "Paper Layout 构建配置必须按布局 ID 映射。")
+        profile = profiles.get(layout["id"], "auto")
+        if profile not in ("auto", "individual", "clustered"):
+            raise BlockoutError("INVALID_BUILD_PROFILE", "Paper Layout 构建配置不受支持。")
+        return profile
+
     def preview(self, layout, package, mode):
         return self.prepare(layout, package, mode)[0]
 
@@ -45,13 +62,11 @@ class Builder:
         parent = self.editor.saved / "paper_layout" / "levels" / digest(package.lower())[:24] if custom else None
         workspace = GeometryWorkspace(self.editor, package, parent)
         document = "paper_" + layout["id"]
-        if workspace.journal.is_file():
-            pending = read_path(workspace.journal)
+        pending = read_path(workspace.journal) if workspace.journal.is_file() else None
+        if pending:
             if pending["document"] != document or pending["batch"].get("layout_sha256") != digest(layout):
                 raise BlockoutError("PENDING_COMMIT", "请使用之前确认的布局重试未完成的提交。")
         state = workspace.state()
-        if not workspace.journal.is_file():
-            workspace.assert_current(state)
         if mode == "new" and state["package_sha256"] is not None:
             raise BlockoutError("MAP_EXISTS", "目标关卡已存在。请选择现有关卡模式或使用新路径。")
         if mode == "existing" and state["package_sha256"] is None:
@@ -68,21 +83,68 @@ class Builder:
             raise BlockoutError("STALE_STATE", "布局几何源与关卡索引不一致。")
         if revision >= 999:
             raise BlockoutError("BUDGET_EXCEEDED", "当前布局已达到修订上限。")
+        rebase = pending["batch"].get("reconcile") if pending else None
+        current_hash = workspace.package_hash()
+        if not pending and current_hash != state["package_sha256"]:
+            if not (custom and mode == "existing" and previous and current_hash):
+                workspace.assert_current(state)
+            inspection = self.editor.run(
+                "inspect_paper_changes", map=package, plan=previous, base_sha256=current_hash,
+                workspace={name: row["plan_sha256"] for name, row in state["documents"].items()},
+            )
+            if workspace.package_hash() != current_hash:
+                raise BlockoutError("STALE_STATE", "关卡在读取手工修改时变化，请重新预览。")
+            rebase = {"base_sha256": current_hash, "inspection": inspection}
+        observed = rebase["inspection"]["overrides"] if rebase else {}
+        overrides = merge_overrides(head.get("manual_edits", {}) if head else {}, observed)
+        if observed:
+            actual_source = apply_overrides(head["content"], observed)
+            previous = compiled(document, revision, actual_source)
         content, plan = compile_layout(layout, revision+1)
+        if overrides:
+            content = extract_cluster_sources(content, head["content"], overrides)
+        performance = None
+        profile = self.build_profile(layout)
+        if profile == "clustered" or (profile == "auto" and len(plan["objects"]) >= 500):
+            clustered_content, clustered_plan, estimate = cluster(layout, content, revision+1, overrides)
+            if estimate["actor_reduction"]:
+                content, plan, performance = clustered_content, clustered_plan, estimate
+                performance["source_actors"] = review["object_count"]
+        if overrides:
+            content = apply_overrides(content, overrides, previous=head["content"])
+            plan = compiled(document, revision+1, content)
+            if performance:
+                performance["ue_actors"] = len(plan["objects"])
+                performance["actor_reduction"] = performance["source_actors"] - len(plan["objects"])
+        workspace.check_heightfield(plan, state)
         changes = change_summary(previous, plan)
         preview = {"map": package, "mode": mode, "revision": revision+1, "layout_sha256": digest(layout),
-                   "base_sha256": state["package_sha256"], "score": review["score"],
+                   "base_sha256": rebase["base_sha256"] if rebase else state["package_sha256"], "score": review["score"],
                    "changes": {key: len(value) for key, value in changes.items()}}
+        if rebase:
+            preview["manual_edits"] = {
+                "moved": sum(row is not None for row in observed.values()),
+                "deleted": sum(row is None for row in observed.values()),
+                "duplicates": len(rebase["inspection"]["duplicates"]),
+                "external_preserved": rebase["inspection"]["external_actors"],
+            }
+            preview["reconciliation_sha256"] = digest(rebase["inspection"])
+        if "heightfield" in plan or (previous and "heightfield" in previous):
+            preview["heightfield_changed"] = plan.get("heightfield") != (previous or {}).get("heightfield")
         if "design_review" in review:
             preview["design_review_sha256"] = digest(review["design_review"])
+        if performance:
+            preview["performance"] = performance
+            preview["optimized_plan_sha256"] = digest(plan)
         preview["approval"] = digest(preview)
-        return preview, (workspace, state, document, directory, head, content, previous, plan)
+        preview["write_batches"] = [len(batch) for batch in object_write_batches(plan, changes)]
+        return preview, (workspace, state, document, directory, head, content, previous, plan, rebase, overrides)
 
     def commit(self, layout, package, mode, confirmation, *, progress=lambda phase: None):
         progress("prepare")
         with self.editor.apply_lock():
             preview, data = self.prepare(layout, package, mode)
-            workspace, state, document, directory, head, content, previous, plan = data
+            workspace, state, document, directory, head, content, previous, plan, rebase, overrides = data
             if confirmation != preview["approval"]:
                 raise BlockoutError("STALE_APPROVAL", "布局或磁盘关卡已变化，请重新预览和确认。")
             workspace.recover_completed()
@@ -95,11 +157,14 @@ class Builder:
             result = {"request_id": "paper-" + confirmation[:20], "revision": revision, "map": package,
                       "source_sha256": digest(content), "changes": preview["changes"], "score": preview["score"]}
             batch = {"layout_sha256": preview["layout_sha256"], "approval": confirmation}
+            if rebase:
+                batch["reconcile"] = rebase
+                result["manual_edits"] = preview["manual_edits"]
             sources = (head["source_revisions"][:head["cursor"]+1] if head else [0]) + [revision]
             entry = {**result, "request_sha256": digest(batch), "content": content, "cursor": len(sources)-1,
                      "source_revisions": sources, "generator_version": ENGINE_VERSION, "result": result,
-                     "layout": layout}
-            return workspace.commit(document, entry, plan, previous, state, batch, None, progress=progress)
+                     "layout": layout, "manual_edits": overrides}
+            return workspace.commit(document, entry, plan, previous, state, batch, None, progress=progress, rebase=rebase)
 
     def check_editor(self, package):
         # The foreground editor writes AGLS.log. Background ALCT jobs use private logs.
@@ -118,7 +183,40 @@ class Builder:
 
     def save(self, layout):
         compile_layout(layout)
-        target = self.editor.saved / "paper_layout" / "drafts" / f"{layout['id']}.json"
+        target = self.draft_path(layout["id"])
         target.parent.mkdir(parents=True, exist_ok=True)
         write_json(target, layout)
         return str(target)
+
+    def draft_path(self, ident):
+        if not identifier(ident):
+            raise BlockoutError("INVALID_DRAFT_ID", "草案 ID 无效。")
+        return self.editor.saved / "paper_layout" / "drafts" / f"{ident}.json"
+
+    def load_draft(self, ident):
+        path = self.draft_path(ident)
+        if not path.is_file() or path.is_symlink() or path.resolve().parent != path.parent.resolve():
+            raise BlockoutError("DRAFT_NOT_FOUND", "找不到已保存的草案。")
+        try:
+            layout = read_path(path)
+        except FileNotFoundError as error:
+            raise BlockoutError("DRAFT_NOT_FOUND", "找不到已保存的草案。") from error
+        except (OSError, ValueError) as error:
+            raise BlockoutError("INVALID_DRAFT", "无法读取草案 JSON。") from error
+        if (not isinstance(layout, dict) or layout.get("id") != ident or layout.get("schema_version") != "1.0"
+                or not isinstance(layout.get("title"), str) or not layout["title"].strip()
+                or not all(isinstance(layout.get(key), list) for key in ("regions", "connections", "routes", "structures"))):
+            raise BlockoutError("INVALID_DRAFT", "该文件不是已保存的 Paper Layout 草案。")
+        return layout
+
+    def list_drafts(self):
+        directory = self.editor.saved / "paper_layout" / "drafts"
+        drafts = []
+        for path in directory.glob("*.json"):
+            try:
+                layout = self.load_draft(path.stem)
+                modified = path.stat().st_mtime
+            except (BlockoutError, OSError):
+                continue
+            drafts.append({"id": layout["id"], "title": layout["title"], "modified": modified})
+        return sorted(drafts, key=lambda row: (-row["modified"], row["id"]))
