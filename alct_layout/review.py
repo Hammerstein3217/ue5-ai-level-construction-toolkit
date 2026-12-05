@@ -52,7 +52,9 @@ def contains(point, component):
 
 def supported(point, floors, step, terrain=None, exact=False):
     for floor in floors:
-        if exact and floor["kind"] in {"extrusion", "box", "stairs"}:
+        if (exact and floor["kind"] in {"extrusion", "box", "stairs"}) or (
+            floor["kind"] == "extrusion" and floor["shape"].get("holes_cm")
+        ):
             if not floor["z"][0]-step <= point[2] <= floor["z"][1]+step:
                 continue
             lx, ly, lz = inverse(point, floor["basis"], floor["position"])

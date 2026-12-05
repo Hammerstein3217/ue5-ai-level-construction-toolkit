@@ -109,6 +109,12 @@ class PaperLayoutTest(unittest.TestCase):
                             return json.load(response)
 
                     self.assertEqual(request("/api/drafts"), {"drafts": []})
+                    self.assertIn("road_car", request("/api/workbench")["detail_kits"])
+                    updated = request("/api/detail-kits", {"layout": self.layout, "detail_kits": [
+                        {"kind": "road_car", "id": "test_car", "region": "approach", "location_cm": [0, 0, 0]}
+                    ]})["layout"]
+                    self.assertIn("front_l_tire", {row["id"] for row in updated["structures"][-1]["components"]})
+                    self.assertEqual(request("/api/drafts"), {"drafts": []})
                     saved = request("/api/save", {"layout": self.layout})
                     ident = self.layout["id"]
                     self.assertEqual(saved["url"], "/?draft=" + ident)
@@ -260,6 +266,17 @@ class PaperLayoutTest(unittest.TestCase):
         self.assertIn("Move the inlet marker into the entry sightline.", prompts[2])
         self.assertIn("AI 设计与审查方法", prompts[0])
         self.assertEqual(result["review"]["design_review"]["status"], "passed")
+
+    def test_author_expands_kits_before_validation_and_independent_audit(self):
+        draft = self.measured_layout()
+        draft["detail_kits"] = [{"kind": "road_car", "id": "parked", "region": "approach", "location_cm": [0, 600, 0]}]
+        with (patch("alct_layout.author.shutil.which", return_value="codex"),
+              patch("alct_layout.author.ask_codex", side_effect=[draft, self.audit()]) as request):
+            result = author("Add one parked car beside the approach", None, self.layout["metrics"], max_attempts=1)
+        self.assertTrue(result["review"]["geometry_passed"], result["review"]["issues"])
+        self.assertNotIn("detail_kits", result["layout"])
+        self.assertIn("Available detail kit dimensions", request.call_args_list[0].args[3])
+        self.assertIn('"id": "front_l_tire"', request.call_args_list[1].args[3])
 
     def test_design_audit_blocks_same_snapshot_in_builder_after_reload(self):
         draft = self.measured_layout()

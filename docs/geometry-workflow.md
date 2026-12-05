@@ -34,6 +34,29 @@ $python = Join-Path $engine 'Binaries\ThirdParty\Python3\Win64\python.exe'
 
 `geometry_demo` 是新文档名。示例批次含 `expected_revision: 0`，第一次提交后对应修订 1。详情可通过 `query --id <alias 或 UUID>`、`query --definition <alias>` 或 `query --terrain` 读取，历史源修订可通过 `query --revision N` 指定。普通查询默认分页。地图检视使用 `blockout inspect <map>`，支持 `--bounds-cm` 和分页，返回已加载 Actor 的世界变换、碰撞启用状态、组件碰撞模式和配置。
 
+## 生成灰盒构件
+
+`alct detail list` 给出公寓楼层、室内陈设、车辆、单节电车、街道断面和公园设施的默认尺寸、参数范围与样式。车辆包括轴系、轮胎和真实轮拱，电车转向架可和有轨街道断面对齐。室内陈设含住宅、办公室、受理大厅、拘留区、展厅、车间六套构件。公园节点有喷泉、条椅、带种植层的树池和花坛。
+
+例如将下列数据写入 `placements.json`。位置使用世界厘米，旋转使用度数。沿车辆与街道的局部 `+X` 向前。位置 Z 是建筑室内地面、街面或车轮承托面。
+
+```json
+[
+  {"id":"avenue","kind":"street_segment","location_cm":[0,0,0],"params":{"tram_tracks":true}},
+  {"id":"tram","kind":"street_tram","location_cm":[0,0,0]},
+  {"id":"parked_car","kind":"road_car","location_cm":[450,235,0],"params":{"body_style":"wagon"}}
+]
+```
+
+```powershell
+& $python -m alct detail list
+$batch = & $python -m alct detail build placements.json --expect-revision 0 --request-id detail-demo | ConvertFrom-Json
+if (-not $batch.ok) { throw ($batch.errors | ConvertTo-Json -Compress) }
+$batch.data | ConvertTo-Json -Depth 100 | & $python -m alct geometry execute detail_demo - --preview
+```
+
+`detail build` 只生成操作批次。确认预览后，把同一批次交给 `geometry execute` 提交。低层命令的组件以 `kit_<ID>` 为共同坐标系，每个部件仍可独立编辑。向已有文档加组件时使用该文档的当前修订、全新请求 ID 和未使用的构件组 ID。街道套件提供直线、平坡断面。坡段、转角、路口及停靠站接入按项目地形衔接。
+
 ## 操作和坐标
 
 | 操作 | 输入约定 |
