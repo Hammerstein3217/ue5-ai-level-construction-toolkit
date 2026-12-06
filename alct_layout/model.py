@@ -12,6 +12,7 @@ from alct.transform import axes, inverse, transform
 from .design import CLEARANCE_USES
 from .graybox import building_contract, terrain_source
 from .task_profiles import get_task_profile
+from .wall_junctions import fitted_structures
 
 ID = re.compile(r"[a-z][a-z0-9_]{0,23}")
 POSE = {"yaw_deg", "pitch_deg", "roll_deg"}
@@ -100,7 +101,7 @@ def validate(layout):
                 "地标和开放理由应为文本。", key)
     connections = rows(layout["connections"], allow_empty=True)
     for key, link in connections.items():
-        require(fields(link, {"id", "from", "to", "kind", "width_cm", "height_cm", "points_cm"}, {"clearance_profile"})
+        require(fields(link, {"id", "from", "to", "kind", "width_cm", "height_cm", "points_cm"}, {"clearance_profile", "wall_junctions"})
                 and link["from"] in regions and link["to"] in regions and link["from"] != link["to"]
                 and ("clearance_profile" not in link or link["clearance_profile"] in CLEARANCE_USES)
                 and link["kind"] in CONNECTION_TYPES and all(bounded(link[x], 1, 30000) for x in ("width_cm", "height_cm")),
@@ -156,11 +157,12 @@ def validate(layout):
 
 def compile_layout(layout, revision=1):
     validate(layout)
+    structures, _ = fitted_structures(layout)
     document = "paper_" + layout["id"]
     content = blank()
     definitions, objects = content["definitions"], content["objects"]
     definitions["anchor"] = {"kind": "anchor"}
-    for structure in layout["structures"]:
+    for structure in structures:
         group = "s_" + structure["id"]
         objects[group] = {"uuid": stable_id(document, group), "definition": "anchor",
                           "location_cm": structure["location_cm"], "yaw_deg": structure.get("yaw_deg", 0)}
@@ -234,10 +236,13 @@ def formula(shape):
     }[kind]()
 
 
-def geometry(layout, plan):
+def geometry(layout, plan, *, junction_report=None):
     evaluated = {row["label"]: row["shape"] for row in plan["objects"]}
     result = []
-    for structure in layout["structures"]:
+    structures, checks = fitted_structures(layout)
+    if junction_report is not None:
+        junction_report.extend(checks)
+    for structure in structures:
         parent_axes = axes(structure)
         shift = structure["location_cm"]
         for part in structure["components"]:

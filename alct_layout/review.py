@@ -3,7 +3,7 @@
 from itertools import pairwise
 import math
 
-from alct.blockout import digest
+from alct.blockout import BlockoutError, digest
 from alct.geometry import stable_id
 from alct.quality import evaluate_checks
 from .model import compile_layout, component_alias, geometry, inside, inverse
@@ -113,8 +113,22 @@ def unframed_percentage(region, features, width, depth, min_width):
 
 
 def check(layout, reference_metrics=None, profile=None):
-    content, plan = compile_layout(layout)
-    parts = geometry(layout, plan)
+    geometry_layout = layout
+    joint_error = None
+    try:
+        content, plan = compile_layout(layout)
+    except BlockoutError as error:
+        if error.details["code"] != "INVALID_WALL_JUNCTION":
+            raise
+        # Review the source wall boxes so an invalid edit can still be diagnosed
+        # and submitted for revision. Construction always requires the fitted plan.
+        joint_error = error.details
+        geometry_layout = {**layout, "connections":[
+            {key:value for key,value in link.items() if key != "wall_junctions"}
+            for link in layout["connections"]]}
+        content, plan = compile_layout(geometry_layout)
+    junctions = []
+    parts = geometry(geometry_layout, plan, junction_report=junctions)
     from .graybox import ground_sampler
     terrain_at = ground_sampler(content.get("heightfield"))
     exact_ground = bool(layout.get("heightfield") or layout.get("building_access"))
@@ -129,6 +143,10 @@ def check(layout, reference_metrics=None, profile=None):
     def report(group, code, ident, message, measured, required, severity="error"):
         issues.append({"category": group, "code": code, "id": ident, "message": message,
                        "actual": measured, "expected": required, "severity": severity})
+
+    if joint_error:
+        report("structure", joint_error["code"], joint_error["object_id"], joint_error["message"],
+               "墙端未能完成收口，当前检查使用源墙段", "两侧共面接触且通行净空充足")
 
     if reference_metrics:
         for key in ("capsule_diameter_cm", "capsule_height_cm", "step_cm", "slope_deg"):
@@ -368,4 +386,5 @@ def check(layout, reference_metrics=None, profile=None):
             "threshold": PASS_SCORE, "scores": scores, "weights": WEIGHTS, "issues": issues, "routes": routes,
             "parts": display, "source_sha256": digest(layout), "object_count": len(content["objects"]),
             **({"quality": quality} if quality else {}),
+            **({"wall_junctions": junctions} if junctions else {}),
             "runtime": {"状态": "未验证", "说明": "纸面轮廓和净空使用几何抽样。引擎里的实际角色跑图须单独验证。"}}

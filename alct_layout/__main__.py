@@ -133,6 +133,7 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.job_lock:
                 jobs = sum(job["status"] == "running" for job in self.server.jobs.values())
             self.send(200, {"active_jobs": jobs, "graybox": True, "manual_reconcile": True, "quality_checks": True,
+                            "wall_junctions": True,
                             **task_profile_options(),
                             "detail_kits": catalogue(), "heightmap": {"format": "r16", "height_step_cm": 1,
                                 "max_vertices_per_axis": GRID_SIZES[-1] + 1,

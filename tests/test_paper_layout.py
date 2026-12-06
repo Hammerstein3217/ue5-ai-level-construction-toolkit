@@ -365,6 +365,17 @@ class PaperLayoutTest(unittest.TestCase):
             self.assertNotIn("road_car", prompt)
         self.assertNotIn("Available detail kits", prompts[0])
 
+    def test_new_corridor_requests_wall_end_decision_during_authoring(self):
+        draft = self.measured_layout()
+        draft["connections"][0]["clearance_profile"] = "corridor"
+        corrected = copy.deepcopy(draft)
+        corrected["connections"][0]["wall_junctions"] = []
+        with (patch("alct_layout.author.shutil.which", return_value="codex"),
+              patch("alct_layout.author.ask_codex", side_effect=[draft, corrected, self.audit()]) as request):
+            result = author("Review the open approach", None, draft["metrics"], max_attempts=2)
+        self.assertEqual([row["passed"] for row in result["attempts"]], [False, True])
+        self.assertIn("缺少 wall_junctions", request.call_args_list[1].args[3])
+
     def test_design_feedback_triggers_revision_even_when_geometry_passes(self):
         draft = self.measured_layout()
         updated = copy.deepcopy(draft)

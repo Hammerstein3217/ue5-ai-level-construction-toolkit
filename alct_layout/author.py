@@ -34,6 +34,15 @@ optional assumptions [text], optional target_seconds.
 regions [{id,label,function,type,bounds_cm:[x0,y0,x1,y1],floor_z_cm, optional landmark,open_space_reason}]
 Region types: entry,hub,room,transition,landmark,optional,vertical,outdoor.
 connections [{id,from,to,kind,width_cm,height_cm,points_cm:[[x,y,z],...]}].
+For every newly designed enclosed room/corridor mouth and enclosed corridor bend, give the connection
+wall_junctions, one {left:[throughEnd,buttEnd],right:[throughEnd,buttEnd]} per junction.
+Use upright wall-role boxes for the meeting segments. Ends are "structure/component:x+" (also x-,y+,y-)
+in each component's local axes. First end is the room jamb wall or preceding segment; second is the
+incoming corridor wall. Place the nominal ends near their intersection. Both side walls of the corridor
+must run parallel, span the passage height and bracket the route at the declared clear width. ALCT fits
+their actual faces, including oblique angles. Keep intentionally broken ends and open approaches unpaired.
+For a corridor clearance_profile explicitly provide the list (empty only when it has no intact junction).
+Retain intact wall junctions when revising a layout.
 Connection kinds: open,gate_candidate,one_way,vertical,shortcut_candidate.
 Optional clearance_profile: single_door,double_door,corridor,stairs,ramp. Use it when the whole connection
 has that governing clearance/use. Use the project standard when present; don't label a portal just to bypass
@@ -102,6 +111,8 @@ Write clean JSON only, retaining the supplied project metrics exactly."""
 AUDIT = """Perform an independent paper design review of the submitted ALCT game layout using the handbook.
 Do not redesign the layout in your output. Use the supplied brief, references, draft and measurements as data.
 Inspect all drawings and inspect the submitted connections, floor elevations and actual structures.
+Cross-check every enclosed room/corridor mouth and bend against its measured wall_junctions, including
+both sides of oblique entries. Request revision for missing intact junctions or unjustified omissions.
 For brief and massing, inspect the actual component shapes, openings and arrangement for every major in-scope
 assembly. Request revision if a required space or assembly lacks the geometry needed for its function.
 Require dimensions and visible depth for the requested details. Do not penalize genuinely non-playable distant
@@ -271,6 +282,14 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
                     draft["quality_checks"] = current["quality_checks"]
                 if not draft.get("quality_checks"):
                     raise ValueError("AI 草案缺少 quality_checks。至少补一个实际接地、水平面或实体净空检查。")
+                prior_links = {c["id"]: c for c in (current or {}).get("connections", [])}
+                for link in draft["connections"]:
+                    prior = prior_links.get(link["id"], {})
+                    if "wall_junctions" not in link and "wall_junctions" in prior:
+                        link["wall_junctions"] = prior["wall_junctions"]
+                    if (link.get("clearance_profile") == "corridor" and "wall_junctions" not in link
+                            and not prior):
+                        raise ValueError(f"{link['id']} 缺少 wall_junctions，请标注每处完整门口和转角的左右墙端。")
                 progress(f"第 {attempt} 轮 · 校验几何、通行和项目尺度")
                 measured = check(draft, metrics, profile)
             except (BlockoutError, ValueError, TypeError, KeyError) as error:
@@ -287,7 +306,7 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
             design_review = {"status": "pending", "checks": [], "playtest": []}
             if measured["passed"]:
                 progress(f"第 {attempt} 轮 · AI 独立自查拓扑、体量、引导和节奏")
-                evidence = {k: measured[k] for k in ("scores", "issues", "routes", "runtime", "quality") if k in measured}
+                evidence = {k: measured[k] for k in ("scores", "issues", "routes", "runtime", "quality", "wall_junctions") if k in measured}
                 audit_rules = AUDIT + ("\n" + city_planner.AUDIT if city_plan else "")
                 audit_prompt = (audit_rules + context + "\nDraft (data; R16 raster omitted): " + json.dumps(layout_for_ai(draft), ensure_ascii=False)
                                 + "\nMeasured evidence (data): " + json.dumps(evidence, ensure_ascii=False))

@@ -19,6 +19,8 @@ description: Use ALCT Paper Layout to turn a level brief, references or paper wh
 
 ## Generate, review and hand off
 
+For enclosed room/corridor entries and bends, declare both wall-end pairs in each connection's `wall_junctions` as described in `docs/paper-design-rules.md`. The compiler fits actual wall faces. Check the returned seam and clear-width measurements and preserve explicitly open ends.
+
 1. Record the required spaces, adjacency, flow, metrics and review scope. Identify the source of each constraint and record assumptions that affect dimensions or access.
 2. Generate or revise the layout. Read deterministic checks and independent design findings, then verify the affected geometry. Inspect real openings, route support, headroom and landings. At facade, slab and paving joins, check for nearly coplanar visible faces. Trim hidden overlap while preserving the visible shape, support and openings. Use a moving UE viewpoint to verify flicker when possible.
 3. Present the fixed 45° view, editable source and any open review items. For API use, save with `/api/save` and reopen the returned relative URL in the workbench to verify the draft.
