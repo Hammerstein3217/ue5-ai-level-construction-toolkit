@@ -10,6 +10,7 @@
     "title": {"$ref": "#/$defs/text"},
     "intent": {"$ref": "#/$defs/text"},
     "source": {"$ref": "#/$defs/text"},
+    "task_profile": {"enum": ["general@1", "interior@1", "urban-block@1"]},
     "assumptions": {"type": "array", "maxItems": 24, "items": {"$ref": "#/$defs/text"}},
     "target_seconds": {"type": "number", "minimum": 1, "maximum": 36000},
     "metrics": {"$ref": "#/$defs/metrics"},
@@ -21,6 +22,15 @@
     "heightfield": {"$ref": "#/$defs/heightfield"},
     "terrain_recipe": {"type": "object"},
     "ue_build_profile": {"enum": ["auto", "individual", "clustered"]},
+    "ue_actor_groups": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "structures"],
+        "properties": {
+          "id": {"$ref": "#/$defs/id"},
+          "structures": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}}
+        }
+      }
+    },
     "quality_checks": {"$ref": "quality-checks-1.0.json"}
   },
   "$defs": {

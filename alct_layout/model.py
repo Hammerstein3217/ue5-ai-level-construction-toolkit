@@ -11,6 +11,7 @@ from alct.transform import axes, inverse, transform
 
 from .design import CLEARANCE_USES
 from .graybox import building_contract, terrain_source
+from .task_profiles import get_task_profile
 
 ID = re.compile(r"[a-z][a-z0-9_]{0,23}")
 POSE = {"yaw_deg", "pitch_deg", "roll_deg"}
@@ -62,9 +63,12 @@ def component_alias(structure_id, component_id):
 def validate(layout):
     require(fields(layout, {"schema_version", "id", "title", "intent", "source", "metrics",
                             "regions", "connections", "routes", "structures"},
-                   {"assumptions", "target_seconds", "building_access", "heightfield", "terrain_recipe", "ue_build_profile", "quality_checks"}),
+                   {"assumptions", "target_seconds", "building_access", "heightfield", "terrain_recipe",
+                    "ue_build_profile", "ue_actor_groups", "quality_checks", "task_profile"}),
             "布局字段不完整或含未知字段。")
     require(layout["schema_version"] == "1.0" and identifier(layout["id"]), "布局需要 schema_version 1.0 和有效 ID。")
+    if "task_profile" in layout:
+        get_task_profile(layout["task_profile"])
     require(all(text(layout[key], 4000) for key in ("title", "intent", "source")), "请填写标题、设计意图和资料来源。")
     assumptions = layout.get("assumptions", [])
     require(isinstance(assumptions, list) and len(assumptions) <= 24 and all(text(s) for s in assumptions),
@@ -112,7 +116,8 @@ def validate(layout):
                 and isinstance(route["connections"], list) and route["connections"]
                 and all(isinstance(s, str) and s.removeprefix("-") in connections for s in route["connections"])
                 and bounded(route["dwell_seconds"], 0, 36000), "路线需要有效连接列表和停留时长。", key)
-    for key, structure in rows(layout["structures"]).items():
+    structures = rows(layout["structures"])
+    for key, structure in structures.items():
         require(fields(structure, {"id", "region", "label", "intent", "role", "location_cm", "components"}, {"yaw_deg"})
                 and structure["region"] in regions and text(structure["label"], 120) and text(structure["intent"])
                 and structure["role"] in ROLES and pose(structure), "结构需要区域、角色、意图和位姿。", key)
@@ -126,6 +131,15 @@ def validate(layout):
     building_contract(layout, regions, connections, require)
     require(layout.get("ue_build_profile", "auto") in {"auto", "individual", "clustered"},
             "UE 构建方式必须为 auto、individual 或 clustered。")
+    assigned = set()
+    for key, group in rows(layout.get("ue_actor_groups", []), allow_empty=True).items():
+        require(fields(group, {"id", "structures"}) and isinstance(group["structures"], list)
+                and group["structures"] and all(identifier(s) and s in structures for s in group["structures"]),
+                "UE Actor 分组需要引用已存在的结构。", key)
+        members = set(group["structures"])
+        require(len(members) == len(group["structures"]) and not (assigned & members),
+                "一个结构只能属于一个 UE Actor 分组。", key)
+        assigned.update(members)
     if "quality_checks" in layout:
         refs = {f"{s['id']}/{c['id']}" for s in layout["structures"] for c in s["components"]}
         if "heightfield" in layout:

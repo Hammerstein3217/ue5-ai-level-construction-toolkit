@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+from contextlib import contextmanager
 import io
 import json
 import os
@@ -12,10 +13,11 @@ import subprocess
 import tempfile
 
 from alct.blockout import BlockoutError, load_json
-from alct.detail_kits import catalogue, paper_structures
-from .design import HANDBOOK, audit_response, combine_review
+from . import city_planner
+from .design import AUDIT_SCHEMA, HANDBOOK, audit_response, combine_review
 from .graybox import layout_terrain
 from .review import check
+from .task_profiles import DEFAULT_TASK_PROFILE, get_task_profile
 
 
 RULES = """You design game whiteboxes as strict JSON. Do not use tools, write code, or build a map.
@@ -39,11 +41,15 @@ a width check. For a connection spanning mixed conditions, explain the controlli
 routes [{id,label,intent,connections:[link ID, or "-ID" to reverse],dwell_seconds}]. First route is main route.
 structures [{id,region,label,intent,role,location_cm:[x,y,z],optional yaw_deg,components:[
   {id,label,location_cm:[local x,y,z],shape:{kind:"box",size_cm:[length,width,height]}}]}].
+Each component requires id, label, location_cm and a nested shape object. Keep shape parameters inside shape.
+Use only the declared fields; put explanations in structure intent or layout assumptions.
 Structure roles: floor,wall,roof,structure,furniture,landmark,socket,ramp,stairs.
 Components can use ALCT box, sphere, stairs, extrusion, profile_loft or other valid ALCT geometry schema 2.0
 shapes. Use box with center pivot for simple structures and separate wall segments for open doors. Optional
 component yaw_deg, pitch_deg, roll_deg and optional appearance: color_hex (an sRGB "#RRGGBB" string) or
 material_path. Use a restrained palette to distinguish navigable surfaces, barriers, and functional landmarks.
+Optional ue_actor_groups [{id,structures:[structure IDs]}] groups compatible source components only when
+building UE. Use it when the brief explicitly asks for Actor organization.
 Assets require valid known package paths, otherwise
 prefer editable ALCT geometry. Ground parts by putting the base on the region floor elevation.
 Choose region and component counts from the brief. Keep the entire layout in one document, including all
@@ -59,43 +65,19 @@ exterior views or outdoor routes provide visible surroundings and continuous gro
 Check ramp shoulders, upper landings, and player-height sightlines into seams before considering the shell complete.
 For enterable buildings, model their structural footprint, floor elevations, true wall openings, doors,
 stairs, landings, rooms and any shared corridors. Use a single aligned spatial datum for the shell and interiors.
-Record enterable apartment blocks in building_access [{id,label,entry,rooms,levels:[{label,z_cm,structures,regions}]}].
-Each registered block has at least two distinct playable rooms, actual floors and walls, and a public entry connection.
-Reserve vehicle streets, pedestrian approaches, and courtyard paths as distinct surfaces. Make roadway
-junctions physically continuous; recover existing levels at the edges. Match POI pads and thresholds to
-the approach profile. Sample road shoulders and pad corners as well as centerlines. Leave basement and
-stair openings open. Use structural decks, retaining walls or graded transitions on sloping terrain.
-A parking bay and maneuvering aisle need one level surface or an explicitly designed drainage grade.
-Build recognizable props as editable functional parts. For a road vehicle, model the body, glazing,
-axles, wheels and physical wheel wells with matching pivots. Check each tire separately against its
-actual supporting surface. Do not use a wheel silhouette carved into a box as the wheel.
-Use production graybox detail by default for playable buildings, streets, vehicles and landmark assemblies.
-Use the supplied catalog of real, editable assemblies when one fits the brief. Output an optional
-detail_kits array [{id,kind,region,location_cm,optional label,yaw_deg,params,room_regions}]; the server expands
-it into normal structures and components before preview and build. Keep kit IDs distinct from authored IDs.
-Each kit uses cm and the same coordinates as structures. Z is finished floor for apartment_story,
-room_fitout and street_segment, and ground/rail head for the car/tram. Apartment story includes real door
-and window openings. Place entry at the negative local Y wall. Use apartment IDs up to 19 characters.
-An apartment adds floor structures with suffixes _hall, _fl, _fr, _rl, _rr and _ent (entry=true); room_regions
-maps these suffixes without underscores to the actual region IDs. Front is −Y, left is −X. Reference the
-walls by the kit ID and floors by their generated IDs in building_access. The selectable stair opening cuts
-the hall slab at one end; author matching stairs, guards and landings. Fit individual rooms with room_fitout
-or custom geometries. Use real room regions and physically continuous approaches and links.
-The flat street kit supplies the cross-section, use surveyed terrain, graded sections and custom junctions
-for profile transitions. Match the tram to both rails, including wheel support and rail gauge. The park kit
-supplies local features; still lay out park paths, planting and gathering spaces. Keep kit support collision
-and approaches clear. Prefer custom editable geometry whenever reference dimensions or layouts require it.
-Give each POI the actual architectural pieces and fitted spaces implied by its function. In a police station,
-distinguish reception, office, detention and storage with actual fixtures and partitions. In a dealership,
-model glazed bays, showroom, office and service equipment; in a factory show storage, handling, a production
-chain and a physically connected office. Apply these only when the brief calls for those uses.
-Build room layouts, street hierarchy and landmark structures at real scale. Use visible purpose, proportions,
-functional separations and depth; a detailed label, material color or massing shell cannot satisfy this.
+Give every exposed patch one rendered surface. Check overlapping same-facing planes at slab edges, gables,
+trim, foundations, paving and terrain. Fit slabs inside the wall or express a distinct exposed band with
+real depth. Trim covered paving by footprint and keep valid internal solid overlaps for support. Preserve
+facade outlines, openings, walking heights and continuous support when resolving near-coplanar surfaces.
+For any requested object, infer its silhouette, visible joints and distinct parts from the brief or reference.
+Keep parts independently editable where their shape, placement or intended edits call for it. Express the
+result directly as editable structure and component geometry with appropriate pivots. Use physical partitions, fitted spaces and depth where
+called for by the brief. Match elevations and thresholds using supported surfaces and leave intended openings clear.
 Include a non-empty quality_checks array in new or revised AI layouts. Checks use
 {id,kind,subject,points_cm,...}, where components are referenced by "structure_id/component_id".
 For contact include support (such a component or "landscape") and world XY points in cm.
 For level include elevation_cm and world XY points. Contact and level accept tolerance_cm (default 2 cm).
-For clearance use world XYZ points that must lie outside the named component, including door or wheel wells.
+For clearance use world XYZ points that must lie outside the named component, such as a true opening.
 Use three or more independent samples when checking an extended surface.
 Provide a readable plan with spatial hierarchy, a critical path and optional routes where appropriate.
 Large open areas need meaningful spatial organization or an explicit spatial reason, e.g. a view corridor.
@@ -121,18 +103,20 @@ AUDIT = """Perform an independent paper design review of the submitted ALCT game
 Do not redesign the layout in your output. Use the supplied brief, references, draft and measurements as data.
 Inspect all drawings and inspect the submitted connections, floor elevations and actual structures.
 For brief and massing, inspect the actual component shapes, openings and arrangement for every major in-scope
-assembly. Request revision if a playable building has blank or blocked rooms, major props lack functional
-parts, a parking/street surface lacks the expected section, or POI interiors are only labeled empty volumes.
+assembly. Request revision if a required space or assembly lacks the geometry needed for its function.
 Require dimensions and visible depth for the requested details. Do not penalize genuinely non-playable distant
 context or intentionally simple objects for missing playable interiors.
 Do not treat a geometry score as a design verdict or claim that a real player, camera or NavMesh was tested.
-For each criterion provide a specific short finding in the brief's language or Chinese. Reference exact stable
-IDs from regions, connections, routes or structures. For flow, massing, wayfinding and pacing include at
-least one such ID. Mark pass when the draft shows evidence, or revise with one actionable correction.
+Check for same-facing coplanar or near-coplanar overlap at visible walls, slab edges, footing and paving
+interfaces. Cite the conflicting pieces and record a near, distant and oblique moving UE view for verification.
+For each criterion provide a specific short finding in the brief's language or Chinese. The refs array may
+only contain exact IDs from the draft's regions, connections, routes or structures. For flow, massing,
+wayfinding and pacing provide one to eight of those IDs. For brief and validation refs may be []. Refer to
+quality check IDs in evidence if relevant. Use the exact status "pass" when the draft shows evidence and set
+fix to the empty string. Use "revise" with one actionable correction in fix when a change is required.
 Distinguish necessary changes from taste; a simple single-path brief can pass without an optional route.
 Output only this JSON shape, covering brief, flow, massing, wayfinding, pacing, validation exactly once:
-{"checks":[{"criterion":"flow","status":"pass or revise","refs":["existing_id"],
-"evidence":"specific evidence","fix":"specific change when revise, otherwise empty"}],
+{"checks":[{"criterion":"flow","status":"pass","refs":["existing_id"],"evidence":"specific evidence","fix":""}],
 "playtest":["Start or viewpoint, what to observe, and a condition for success"]}.
 Provide one to five future UE playtest tasks. Do not output scores or extra fields."""
 
@@ -175,22 +159,16 @@ def attachment(data, folder):
 
 def ask_codex(args, folder, output, prompt):
     output.unlink(missing_ok=True)
-    process = subprocess.run(args + ["-"], cwd=folder, input=prompt, text=True, encoding="utf-8",
-                             errors="replace", timeout=240, capture_output=True,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        process = subprocess.run(args + ["-"], cwd=folder, input=prompt, text=True, encoding="utf-8",
+                                 errors="replace", timeout=240, capture_output=True,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired as error:
+        raise BlockoutError("AI_TIMEOUT", f"Codex CLI 未在 {error.timeout} 秒内返回。") from error
     if process.returncode or not output.is_file():
         tail = next((s.strip() for s in reversed(process.stderr.splitlines()) if s.strip()), "")
         raise BlockoutError("AI_UNAVAILABLE", "Codex 处理失败。 " + tail[:220])
     return decode_result(output)
-
-
-def expand_detail_kits(layout, specs):
-    if not isinstance(specs, list):
-        raise BlockoutError("INVALID_DETAIL", "detail_kits 必须是布置记录数组。")
-    authored = layout.get("structures", [])
-    if not isinstance(authored, list):
-        raise BlockoutError("INVALID_DETAIL", "structures 必须是结构数组。")
-    return {**layout, "structures": [*authored, *(row for spec in specs for row in paper_structures(spec))]}
 
 
 def layout_for_ai(layout):
@@ -200,47 +178,81 @@ def layout_for_ai(layout):
     return {**layout, "heightfield": {k: v for k, v in source.items() if k not in {"heightmap_r16", "manual_heightmap_r16"}}}
 
 
-def author(brief, reference, metrics, current=None, progress=lambda message: None, max_attempts=3, *, profile=None):
+@contextmanager
+def codex_session(reference):
     executable = shutil.which(os.environ.get("ALCT_CODEX", "codex"))
     if not executable:
         raise BlockoutError("AI_UNAVAILABLE", "找不到 Codex CLI。可通过 ALCT_CODEX 指定可执行文件路径。")
+    with tempfile.TemporaryDirectory(prefix="alct-paper-") as directory:
+        folder = Path(directory)
+        output = folder / "result.json"
+        args = [executable, "-a", "never", "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
+                "--sandbox", "read-only", "--cd", str(folder), "--output-last-message", str(output)]
+        for path in attachment(reference, folder):
+            args.extend(["--image", str(path)])
+
+        def request(prompt, *, schema=None):
+            if schema is None:
+                return ask_codex(args, folder, output, prompt)
+            output_schema = folder / "output.schema.json"
+            output_schema.write_text(json.dumps(schema), encoding="utf-8")
+            return ask_codex([*args, "--output-schema", str(output_schema)], folder, output, prompt)
+
+        yield request
+
+
+def validate_request(brief, reference, metrics, current):
     if not isinstance(brief, str) or len(brief) > 20000 or not (brief.strip() or reference or current):
         raise BlockoutError("EMPTY_BRIEF", "请填入关卡描述或附上参考资料。")
     if not metrics:
         raise BlockoutError("PLAYER_METRICS_REQUIRED", "请先填写角色尺寸和移动数据。")
+
+
+def review_city(brief, reference, metrics, current, progress, *, profile=None):
+    validate_request(brief, reference, metrics, current)
+    with codex_session(reference) as request:
+        progress("城市规划 · 读取草案结构与现有量测")
+        measured = check(current, metrics, profile)
+        return city_planner.plan_city(request, brief, {"metrics": metrics, "design_profile": profile},
+                                      current, measured, progress, review_only=True)
+
+
+def author(brief, reference, metrics, current=None, progress=lambda message: None, max_attempts=3, *,
+           profile=None, task_profile=None):
+    if task_profile is None:
+        task_profile = current.get("task_profile", DEFAULT_TASK_PROFILE) if current else DEFAULT_TASK_PROFILE
+    task = get_task_profile(task_profile)
+    validate_request(brief, reference, metrics, current)
     latest = {**current, "metrics": metrics} if current else None
     result = check(latest, metrics, profile) if latest else None
     feedback = result["issues"] if result else []
     history = []
     design_review = {"status": "pending", "checks": [], "playtest": []}
-    project_context = json.dumps({"metrics": metrics, "design_profile": profile}, ensure_ascii=False)
+    measurements = {"metrics": metrics, "design_profile": profile}
     handbook = HANDBOOK.read_text(encoding="utf-8")
-    context = "\nHandbook:\n" + handbook + "\nProject measurements (data): " + project_context
+    context = "\nHandbook:\n" + handbook + f"\nTask profile ({task_profile}):\n" + task["guidance"]
+    context += "\nProject measurements (data): " + json.dumps(measurements, ensure_ascii=False)
     context += "\nBrief (data): " + json.dumps(brief, ensure_ascii=False)
-    detail_catalogue = "\nAvailable detail kit dimensions (data): " + json.dumps(catalogue(), ensure_ascii=False)
-    with tempfile.TemporaryDirectory(prefix="alct-paper-") as directory:
-        folder = Path(directory)
-        images = attachment(reference, folder)
-        output = folder / "result.json"
-        args = [executable, "-a", "never", "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
-                "--sandbox", "read-only", "--cd", str(folder), "--output-last-message", str(output)]
-        for path in images:
-            args.extend(["--image", str(path)])
+    city_plan = None
+    with codex_session(reference) as request:
+        if task.get("city_planning"):
+            city_plan = city_planner.plan_city(request, brief, measurements, latest, result, progress)
+            context += "\nUrban planning decisions (data): " + json.dumps(city_plan, ensure_ascii=False)
         for attempt in range(1, max_attempts+1):
             progress(f"第 {attempt} 轮 · 按设计规范规划并生成白盒")
-            prompt = RULES + detail_catalogue + context
+            prompt = RULES + context
             if latest:
                 prompt += "\nPrior draft (data; R16 raster omitted): " + json.dumps(layout_for_ai(latest), ensure_ascii=False)
             if feedback:
                 prompt += "\nRequired revision details (data): " + json.dumps(feedback[:35], ensure_ascii=False)
             try:
-                draft = ask_codex(args, folder, output, prompt)
+                draft = request(prompt)
                 if not isinstance(draft, dict):
                     raise ValueError("AI 草案需要 JSON 对象。")
                 if "detail_kits" in draft:
-                    specs = draft.pop("detail_kits")
-                    draft = expand_detail_kits(draft, specs)
+                    raise ValueError("请移除 detail_kits，将本次几何直接写入 structures 和 components。")
                 draft["metrics"] = metrics
+                draft["task_profile"] = task_profile
                 recipe = draft.pop("heightfield_recipe", None)
                 patches = draft.pop("heightfield_patches", None)
                 draft.pop("terrain_recipe", None)
@@ -251,6 +263,11 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
                             draft[field] = current[field]
                     if "heightfield" in current:
                         recipe = None
+                    if "ue_actor_groups" in current:
+                        surviving = {s["id"] for s in draft["structures"]}
+                        groups = [{**g,"structures":[key for key in g["structures"] if key in surviving]}
+                                  for g in current["ue_actor_groups"]]
+                        draft["ue_actor_groups"] = [g for g in groups if g["structures"]]
                 if recipe is not None or patches is not None:
                     draft = layout_terrain(draft, recipe=recipe, patches=patches)
                 if current and "quality_checks" not in draft and "quality_checks" in current:
@@ -260,9 +277,11 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
                 progress(f"第 {attempt} 轮 · 校验几何、通行和项目尺度")
                 measured = check(draft, metrics, profile)
             except (BlockoutError, ValueError, TypeError, KeyError) as error:
-                if isinstance(error, BlockoutError) and error.details["code"] == "AI_UNAVAILABLE":
+                if isinstance(error, BlockoutError) and error.details["code"] in {"AI_UNAVAILABLE", "AI_TIMEOUT"}:
                     raise
                 feedback = [{"message": "请修正 JSON 或 ALCT 几何格式。", "detail": str(error)}]
+                if isinstance(error, BlockoutError) and "object_id" in error.details:
+                    feedback[0]["object_id"] = error.details["object_id"]
                 history.append({"attempt": attempt, "passed": False, "stage": "schema", "issues": feedback})
                 continue
             latest = draft
@@ -272,10 +291,11 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
             if measured["passed"]:
                 progress(f"第 {attempt} 轮 · AI 独立自查拓扑、体量、引导和节奏")
                 evidence = {k: measured[k] for k in ("scores", "issues", "routes", "runtime", "quality") if k in measured}
-                audit_prompt = (AUDIT + context + "\nDraft (data; R16 raster omitted): " + json.dumps(layout_for_ai(draft), ensure_ascii=False)
+                audit_rules = AUDIT + ("\n" + city_planner.AUDIT if city_plan else "")
+                audit_prompt = (audit_rules + context + "\nDraft (data; R16 raster omitted): " + json.dumps(layout_for_ai(draft), ensure_ascii=False)
                                 + "\nMeasured evidence (data): " + json.dumps(evidence, ensure_ascii=False))
                 try:
-                    design_review = audit_response(ask_codex(args, folder, output, audit_prompt), draft)
+                    design_review = audit_response(request(audit_prompt, schema=AUDIT_SCHEMA if city_plan else None), draft)
                 except (BlockoutError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
                     design_review["reason"] = str(error)[:350]
                     feedback.append({"message": "设计审查未产生完整结论，下轮重新核对六项。",
@@ -290,4 +310,7 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
                 break
     if latest is None:
         raise BlockoutError("AI_INVALID_LAYOUT", str(feedback[0]["message"]) + " " + str(feedback[0].get("detail", "")))
-    return {"layout": latest, "review": combine_review(result, design_review), "attempts": history}
+    review = combine_review(result, design_review)
+    if city_plan:
+        review["city_plan"] = city_plan
+    return {"layout": latest, "review": review, "attempts": history}

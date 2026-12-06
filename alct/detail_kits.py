@@ -448,12 +448,16 @@ KITS = {
 }
 
 
-def catalogue():
-    return {kind: {"label": label, "params": {
-        key: {"default": default, **({"type": "boolean"} if rule is bool else
-                                    {"type": "#RRGGBB"} if rule is str else
-                                    {"range_cm": rule} if isinstance(default, int) else {"choices": rule})}
-        for key, (default, rule) in params.items()}} for kind, (_, _, label, params) in KITS.items()}
+def catalogue(kinds=None):
+    result = {}
+    for kind in KITS if kinds is None else kinds:
+        _, _, label, params = KITS[kind]
+        result[kind] = {"label": label, "params": {
+            key: {"default": default, **({"type": "boolean"} if rule is bool else
+                                        {"type": "#RRGGBB"} if rule is str else
+                                        {"range_cm": rule} if isinstance(default, int) else {"choices": rule})}
+            for key, (default, rule) in params.items()}}
+    return result
 
 
 def validate_detail_spec(spec, require_region):
@@ -522,6 +526,15 @@ def paper_structures(spec):
     if roof:
         output.append({**group, "id": id+"_roof", "role": "roof", "components": roof})
     return output
+
+
+def expand_detail_kits(layout, specs):
+    if not isinstance(specs, list):
+        raise BlockoutError("INVALID_DETAIL", "detail_kits 必须是布置记录数组。")
+    authored = layout.get("structures", [])
+    if not isinstance(authored, list):
+        raise BlockoutError("INVALID_DETAIL", "structures 必须是结构数组。")
+    return {**layout, "structures": [*authored, *(row for spec in specs for row in paper_structures(spec))]}
 
 
 def operation_batch(specs, revision, request_id):

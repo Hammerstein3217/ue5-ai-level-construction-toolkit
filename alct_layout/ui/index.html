@@ -24,11 +24,14 @@
     <aside class="left panel">
       <section>
         <div class="section-title"><h2>输入与生成</h2><button class="link" id="demo">载入示例</button></div>
+        <label for="task-profile">任务配置</label>
+        <select id="task-profile" disabled></select>
         <label for="brief">关卡需求</label>
         <textarea id="brief" rows="5" placeholder="输入关卡描述、故事背景、区域与连接要求…"></textarea>
         <label class="upload" for="reference"><span aria-hidden="true">↑</span><span id="file-label">添加气泡图或纸面白盒</span></label>
         <input id="reference" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,.txt,.md,.json" hidden>
-        <div class="pair"><button class="primary" id="author">生成布局</button><button id="revise">AI 修改</button></div>
+        <div class="pair"><button class="primary" id="author" disabled>生成布局</button><button id="revise" disabled>AI 修改</button></div>
+        <button class="link metrics-link" id="city-plan" hidden disabled>审查现有街区规划</button>
         <button class="link metrics-link" id="open-metrics">角色尺度与移动参数</button>
         <button class="link metrics-link" id="open-terrain">地形高度图</button>
       </section>
@@ -77,10 +80,10 @@
     <form method="dialog" class="dialog-close"><button id="build-close" aria-label="关闭">×</button></form>
     <h2 id="build-title">构建到 UE</h2>
     <label for="target-mode">目标类型</label>
-    <select id="target-mode"><option value="new">新建 Level</option><option value="existing">指定现有 Level</option><option value="shared">共用 ALCT Level</option></select>
+    <select id="target-mode"><option value="new">新建 Level</option><option value="existing">指定现有 Level</option><option value="replace">覆盖已有 Level</option><option value="shared">共用 ALCT Level</option></select>
     <label for="target">Level 包路径</label><input id="target" type="text" spellcheck="false">
     <div class="callout" id="build-preview" hidden></div>
-    <label class="check" id="target-confirm-wrap" hidden><input id="target-confirm" type="checkbox">确认布局与目标 Level</label>
+    <label class="check" id="target-confirm-wrap" hidden><input id="target-confirm" type="checkbox"><span id="target-confirm-text">确认布局与目标 Level</span></label>
     <section class="build-progress" id="build-progress" hidden>
       <div class="build-progress-head"><span id="build-stage"></span><span id="build-elapsed" aria-hidden="true"></span></div>
       <progress id="build-bar" aria-label="已完成的构建阶段"></progress>

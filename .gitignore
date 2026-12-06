@@ -2,3 +2,8 @@ __pycache__/
 *.pyc
 ue/ALCTEditor/Binaries/
 ue/ALCTEditor/Intermediate/
+/Saved/
+/Content/
+/Intermediate/
+*.umap
+*.uasset

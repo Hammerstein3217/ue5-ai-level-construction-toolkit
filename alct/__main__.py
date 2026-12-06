@@ -145,7 +145,8 @@ def run_geometry(args):
 def main():
     parser = argparse.ArgumentParser(prog="alct")
     subcommands = parser.add_subparsers(dest="command", required=True)
-    subcommands.add_parser("capabilities")
+    capabilities = subcommands.add_parser("capabilities")
+    capabilities.add_argument("--geometry-only", action="store_true", help="List Geometry 2.0 without optional catalogs")
     for command in ("validate", "road-bounds"):
         subcommands.add_parser(command).add_argument("file")
     diff = subcommands.add_parser("diff")
@@ -182,34 +183,36 @@ def main():
     result = {"ok": False, "data": {}, "warnings": [], "errors": []}
     try:
         if args.command == "capabilities":
-            from .detail_kits import catalogue
+            data = {"geometry": {"schema": "2.0", "commands": ["execute", "query", "history", "undo", "redo", "migrate", "raycast"],
+                                 "operations": list(OPS), "shapes": list(SHAPES) + sorted(KINDS),
+                                 "persistence": "one shared UE map per project and independent source revisions",
+                                 "undo_mode": "revision snapshots",
+                                 "collision": "static complex mesh, UE visibility raycast"}}
+            if not args.geometry_only:
+                from .detail_kits import catalogue
 
-            result.update(ok=True, data={
-                "commands": ["capabilities", "geometry", "blockout", "validate", "road-bounds", "diff", "photo-prop", "detail", "heightmap"],
-                "detail_kits": catalogue(),
-                "heightmap": {"format": "r16 little-endian", "height_step_cm": 1,
-                              "horizontal_spacing_cm": [25, 1000], "max_vertices_per_axis": 505,
-                              "manual_edit_layer": "ALCT_Manual"},
-                "geometry": {"schema": "2.0", "commands": ["execute", "query", "history", "undo", "redo", "migrate", "raycast"],
-                             "operations": list(OPS), "shapes": list(SHAPES) + sorted(KINDS),
-                             "persistence": "one shared UE map per project and independent source revisions",
-                             "undo_mode": "revision snapshots",
-                             "collision": "static complex mesh, UE visibility raycast"},
-                "photo_prop": {"experimental": True, "inputs": "two opposing side photos and game-art scale"},
-                "ue_bridge": True,
-                "apply": True,
-                "blockout": {
-                    "commands": ["validate", "preview", "inspect", "apply", "verify", "probe", "quality"],
-                    "quality_checks": ["contact", "level", "clearance"],
-                    "backend": "UE 5.8 AGLS Windows commandlet",
-                    "shapes": list(SHAPES),
-                    "object_features": ["three_axis_rotation", "extrusion_holes", "attachments", "material_override",
-                                        "profile_loft", "profile_recesses"],
-                    "terrain": ["native_landscape", "camp_plateaus", "grade_constrained_roads"],
-                    "scope": "new non-partitioned ALCT map per revision",
-                },
-                "level_plan_apply": False,
-            })
+                data.update({
+                    "commands": ["capabilities", "geometry", "blockout", "validate", "road-bounds", "diff", "photo-prop", "detail", "heightmap"],
+                    "detail_kits": catalogue(),
+                    "heightmap": {"format": "r16 little-endian", "height_step_cm": 1,
+                                  "horizontal_spacing_cm": [25, 1000], "max_vertices_per_axis": 505,
+                                  "manual_edit_layer": "ALCT_Manual"},
+                    "photo_prop": {"experimental": True, "inputs": "two opposing side photos and game-art scale"},
+                    "ue_bridge": True,
+                    "apply": True,
+                    "blockout": {
+                        "commands": ["validate", "preview", "inspect", "apply", "verify", "probe", "quality"],
+                        "quality_checks": ["contact", "level", "clearance"],
+                        "backend": "UE 5.8 AGLS Windows commandlet",
+                        "shapes": list(SHAPES),
+                        "object_features": ["three_axis_rotation", "extrusion_holes", "attachments", "material_override",
+                                            "profile_loft", "profile_recesses"],
+                        "terrain": ["native_landscape", "camp_plateaus", "grade_constrained_roads"],
+                        "scope": "new non-partitioned ALCT map per revision",
+                    },
+                    "level_plan_apply": False,
+                })
+            result.update(ok=True, data=data)
         elif args.command == "blockout":
             data = run_blockout(args)
             result.update(ok=data["passed"] if args.action == "quality" else True, data=data)

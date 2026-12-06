@@ -2,11 +2,10 @@ from pathlib import Path
 import unittest
 
 from alct.blockout import BlockoutError
-from alct.detail_kits import KITS, catalogue, operation_batch, paper_structures, structure
+from alct.detail_kits import KITS, catalogue, expand_detail_kits, operation_batch, paper_structures, structure
 from alct.editor import read_path
 from alct.geometry import blank, compiled, next_content, stable_id
 from alct.quality import evaluate_checks
-from alct_layout.author import expand_detail_kits
 from alct_layout.model import compile_layout, component_alias, geometry
 from alct_layout.review import contains, supported
 from alct_layout.scene import scene

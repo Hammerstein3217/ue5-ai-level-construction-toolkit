@@ -5,12 +5,14 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
+from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from alct.blockout import BlockoutError, change_summary
+from alct.detail_kits import KITS, expand_detail_kits
 from alct.editor import Editor, file_hash, read_path
 from alct.geometry import compiled, next_content
 from alct_layout.__main__ import Workbench
@@ -20,6 +22,8 @@ from alct_layout.design import AGLS, DESIGN_CHECKS
 from alct_layout.model import compile_layout, component_alias, geometry
 from alct_layout.review import check
 from alct_layout.scene import preview_mesh, scene
+from alct_layout.task_profiles import TASK_PROFILES
+from alct_layout.ue_cluster import cluster
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,8 +47,23 @@ class PaperLayoutTest(unittest.TestCase):
             for key in DESIGN_CHECKS
         ], "playtest": ["Enter junction through the inlet portal and identify the two routes without a UI marker."]}
 
+    def city_plan(self, refs=()):
+        return {
+            "preserve": ["Keep the surveyed approach elevation."],
+            "unknowns": ["Public access to the side courtyard is unconfirmed."],
+            "decisions": [{"id": "public_entry", "priority": "P0", "basis": "brief", "refs": list(refs),
+                           "evidence": "The public route needs an entrance separate from deliveries.",
+                           "change": "Keep the front approach on the main path and service access at its side.",
+                           "check": "Close the service gate and trace the public approach independently."}],
+            "ue_checks": ["Walk from the street with the gate closed and reach the public entrance."],
+        }
+
     def test_roundtrip_compiles_components_with_stable_identity(self):
         original, _ = compile_layout(self.layout)
+        profile_schema = read_path(ROOT / "schema/paper-layout-1.0.json")["properties"]["task_profile"]
+        self.assertEqual(set(profile_schema["enum"]), set(TASK_PROFILES))
+        profiled, _ = compile_layout({**self.layout, "task_profile": "interior@1"})
+        self.assertEqual(profiled, original)
         edit = json.loads(json.dumps(self.layout))
         edit["structures"][0]["location_cm"][0] += 12
         revised, _ = compile_layout(edit, 2)
@@ -53,6 +72,43 @@ class PaperLayoutTest(unittest.TestCase):
         review = check(self.layout)
         self.assertTrue(review["passed"])
         self.assertEqual(review["routes"][0]["distance_m"], 34.79)
+
+    def test_explicit_actor_group_bakes_source_poses_and_respects_materials(self):
+        layout=copy.deepcopy(self.layout)
+        # A concave unholed prism tests cap triangulation without losing its edge or topology.
+        shape={"kind":"extrusion","outline_cm":[[0,0],[300,0],[300,100],[120,100],[120,240],[0,240]],
+               "height_cm":20}
+        roads=[
+            {"id":"road_"+str(i),"region":"approach","label":"Road "+str(i),"intent":"Editable paving",
+             "role":"floor","location_cm":[3900+i*800,500,0],"yaw_deg":i*30,"components":[
+                 {"id":"body","label":"paving","location_cm":[50,0,-20],"pitch_deg":i*3,
+                  "shape":shape,"color_hex":"#777777" if i<2 else "#888888"}
+             ]} for i in range(3)
+        ]
+        layout["structures"].extend(roads)
+        base,_=compile_layout(layout)
+        layout["ue_actor_groups"]=[{"id":"road_main","structures":[row["id"] for row in roads]}]
+        content,original=compile_layout(layout)
+        self.assertEqual(content,base)
+        cooked,plan,performance=cluster(layout,content,1,combine_boxes=False)
+        self.assertEqual(performance["actor_groups"],[{"id":"road_main","source_actors":3,"ue_actors":2}])
+        self.assertEqual(performance["actor_reduction"],1)
+        name,mesh=next((k,v) for k,v in cooked["objects"].items() if k.startswith("batch_road_main_"))
+        self.assertEqual(len(mesh["cluster_sources"]),2)
+        self.assertNotIn("parent",mesh)
+        self.assertEqual(mesh["color_hex"],"#777777")
+        self.assertEqual(len(plan["objects"]),len(original["objects"])-1)
+        self.assertEqual(len(cooked["definitions"][mesh["definition"]]["vertices_cm"]),24)
+        _,_,protected=cluster(layout,content,1,{mesh["cluster_sources"][0]},combine_boxes=False)
+        self.assertEqual(protected["actor_groups"][0]["ue_actors"],3)
+        with TemporaryDirectory() as folder:
+            path=Path(folder)/"Paper.uproject"
+            path.touch()
+            review=Builder(Editor(path,None)).preview(layout,"/Game/Levels/GroupedRoads","new")
+            self.assertEqual(review["performance"]["actor_groups"],performance["actor_groups"])
+        layout["ue_actor_groups"].append({"id":"road_other","structures":["road_0"]})
+        with self.assertRaises(BlockoutError):
+            compile_layout(layout)
 
     def test_large_draft_stays_whole_for_preview_review_and_save(self):
         district = {"id": "district", "region": "approach", "label": "District edge", "intent": "Model distant infill",
@@ -109,11 +165,29 @@ class PaperLayoutTest(unittest.TestCase):
                             return json.load(response)
 
                     self.assertEqual(request("/api/drafts"), {"drafts": []})
-                    self.assertIn("road_car", request("/api/workbench")["detail_kits"])
+                    with patch("alct.detail_kits.catalogue", side_effect=AssertionError("Unexpected catalog load")):
+                        start = request("/api/start")
+                    self.assertEqual(start["default_task_profile"], "general@1")
+                    self.assertNotIn("detail_kits", start)
+                    capabilities = request("/api/workbench")
+                    self.assertIn("road_car", capabilities["detail_kits"])
+                    self.assertEqual(capabilities["default_task_profile"], "general@1")
+                    self.assertEqual(capabilities["task_profiles"], start["task_profiles"])
+                    self.assertTrue(all(not item["detail_kits"] for item in start["task_profiles"].values()))
+                    self.assertTrue(start["task_profiles"]["urban-block@1"]["city_planning"])
+                    self.assertNotIn("city_planning", start["task_profiles"]["interior@1"])
+                    with self.assertRaises(HTTPError) as caught:
+                        request("/api/author", {"brief": "Sample", "task_profile": "interior@2"})
+                    self.assertEqual(caught.exception.code, 400)
+                    self.assertEqual(json.load(caught.exception)["error"]["code"], "INVALID_TASK_PROFILE")
                     updated = request("/api/detail-kits", {"layout": self.layout, "detail_kits": [
                         {"kind": "road_car", "id": "test_car", "region": "approach", "location_cm": [0, 0, 0]}
                     ]})["layout"]
                     self.assertIn("front_l_tire", {row["id"] for row in updated["structures"][-1]["components"]})
+                    with self.assertRaises(HTTPError) as caught:
+                        request("/api/author", {"brief": "Sample", "detail_kits": [{"kind": "road_car"}]})
+                    self.assertEqual(caught.exception.code, 400)
+                    self.assertEqual(json.load(caught.exception)["error"]["code"], "EXPLICIT_DETAIL_REQUIRED")
                     self.assertEqual(request("/api/drafts"), {"drafts": []})
                     saved = request("/api/save", {"layout": self.layout})
                     ident = self.layout["id"]
@@ -130,6 +204,44 @@ class PaperLayoutTest(unittest.TestCase):
                         with self.assertRaises(HTTPError) as caught:
                             request(endpoint, auth=auth)
                         self.assertEqual(caught.exception.code, code)
+                    with (patch("alct_layout.author.shutil.which", return_value="codex"),
+                          patch("alct_layout.author.ask_codex", side_effect=[self.measured_layout(), self.audit()])):
+                        started = request("/api/author", {"brief": "Inspect the entrance", "task_profile": "interior@1",
+                                                          "metrics": self.layout["metrics"]})
+                        endpoint = "/api/job/" + started["job"]
+                        deadline = monotonic() + 3
+                        status = request(endpoint)
+                        while status["status"] == "running" and monotonic() < deadline:
+                            sleep(.02)
+                            status = request(endpoint)
+                    self.assertEqual(status["status"], "done", status)
+                    generated = status["result"]["layout"]
+                    self.assertTrue(status["result"]["review"]["passed"])
+                    request("/api/save", {"layout": generated})
+                    self.assertEqual(request("/api/drafts/" + ident)["layout"]["task_profile"], "interior@1")
+
+                    # The review-only path accepts a selected city profile for a legacy draft.
+                    with (patch("alct_layout.author.shutil.which", return_value="codex"),
+                          patch("alct_layout.author.ask_codex", return_value=self.city_plan(("junction",)))):
+                        started = request("/api/city-plan", {"task_profile": "urban-block@1", "current": generated})
+                        endpoint = "/api/job/" + started["job"]
+                        deadline = monotonic() + 3
+                        status = request(endpoint)
+                        while status["status"] == "running" and monotonic() < deadline:
+                            sleep(.02)
+                            status = request(endpoint)
+                    self.assertEqual(status["status"], "done", status)
+                    city = status["result"]["city_plan"]
+                    self.assertEqual(city["mode"], "review")
+                    self.assertEqual(city["engine_validation"], "not_run")
+                    self.assertEqual(request("/api/review", {"layout": generated})["city_plan"], city)
+                    browser_layout = copy.deepcopy(generated)
+                    component = browser_layout["structures"][0]["components"][0]
+                    component["location_cm"][0] = int(component["location_cm"][0])
+                    self.assertEqual(request("/api/review", {"layout": browser_layout})["city_plan"], city)
+                    self.assertEqual(request("/api/drafts/" + ident)["layout"], generated)
+                    changed = {**generated, "intent": "Different snapshot"}
+                    self.assertNotIn("city_plan", request("/api/review", {"layout": changed}))
                 finally:
                     app.shutdown()
                     app.pool.shutdown()
@@ -246,6 +358,11 @@ class PaperLayoutTest(unittest.TestCase):
         self.assertIn('"actual": [30, 245]', prompts[1])
         self.assertIn('"expected": [160, 225]', prompts[1])
         self.assertIn("independent paper design review", prompts[2])
+        self.assertEqual(report["layout"]["task_profile"], "general@1")
+        for prompt in prompts:
+            self.assertNotIn("apartment_story", prompt)
+            self.assertNotIn("road_car", prompt)
+        self.assertNotIn("Available detail kits", prompts[0])
 
     def test_design_feedback_triggers_revision_even_when_geometry_passes(self):
         draft = self.measured_layout()
@@ -267,16 +384,77 @@ class PaperLayoutTest(unittest.TestCase):
         self.assertIn("AI 设计与审查方法", prompts[0])
         self.assertEqual(result["review"]["design_review"]["status"], "passed")
 
-    def test_author_expands_kits_before_validation_and_independent_audit(self):
-        draft = self.measured_layout()
-        draft["detail_kits"] = [{"kind": "road_car", "id": "parked", "region": "approach", "location_cm": [0, 600, 0]}]
+    def test_author_reports_cli_timeout_as_a_job_error(self):
         with (patch("alct_layout.author.shutil.which", return_value="codex"),
-              patch("alct_layout.author.ask_codex", side_effect=[draft, self.audit()]) as request):
-            result = author("Add one parked car beside the approach", None, self.layout["metrics"], max_attempts=1)
-        self.assertTrue(result["review"]["geometry_passed"], result["review"]["issues"])
-        self.assertNotIn("detail_kits", result["layout"])
-        self.assertIn("Available detail kit dimensions", request.call_args_list[0].args[3])
-        self.assertIn('"id": "front_l_tire"', request.call_args_list[1].args[3])
+              patch("alct_layout.author.subprocess.run", side_effect=subprocess.TimeoutExpired([], 240)) as run):
+            with self.assertRaises(BlockoutError) as caught:
+                author("Sample brief", None, self.layout["metrics"])
+        self.assertEqual(caught.exception.details["code"], "AI_TIMEOUT")
+        run.assert_called_once()
+
+    def test_author_and_audit_get_scene_guidance_without_any_catalog(self):
+        profiles = {"general@1": "Shape the spaces", "interior@1": "Verify real openings",
+                    "urban-block@1": "Check pavement at junctions"}
+        for key, guidance in profiles.items():
+            urban = key == "urban-block@1"
+            outputs = [self.measured_layout(), self.audit()]
+            if urban:
+                outputs.insert(0, self.city_plan())
+            with (self.subTest(profile=key), patch("alct_layout.author.shutil.which", return_value="codex"),
+                  patch("alct.detail_kits.catalogue", side_effect=AssertionError("Unexpected catalog load")),
+                  patch("alct_layout.author.ask_codex", side_effect=outputs) as request):
+                result = author("Inspect the entrance", None, self.layout["metrics"], max_attempts=1, task_profile=key)
+                self.assertTrue(result["review"]["passed"])
+                self.assertEqual(result["layout"]["task_profile"], key)
+                self.assertEqual("city_plan" in result["review"], urban)
+                self.assertNotIn("city_plan", result["layout"])
+                self.assertEqual(request.call_count, len(outputs))
+                if urban:
+                    prompts = [call.args[3] for call in request.call_args_list]
+                    self.assertIn("--output-schema", request.call_args_list[0].args[0])
+                    self.assertNotIn("--output-schema", request.call_args_list[1].args[0])
+                    self.assertIn("--output-schema", request.call_args_list[2].args[0])
+                    self.assertIn("Open World City Planner", prompts[0])
+                    self.assertIn("public_entry", prompts[1])
+                    self.assertIn("public_entry", prompts[2])
+                    self.assertIn("unresolved P0", prompts[0])
+                    self.assertIn("mark flow or massing revise", prompts[2])
+                for call in request.call_args_list[int(urban):]:
+                    prompt = call.args[3]
+                    self.assertIn(guidance, prompt)
+                    self.assertNotIn("detail_kits", prompt)
+                    for kind in KITS:
+                        self.assertNotIn(kind, prompt)
+
+    def test_revision_keeps_expanded_geometry_and_rejects_ai_kit_requests(self):
+        current = expand_detail_kits({**self.measured_layout(), "task_profile": "urban-block@1"}, [
+            {"kind": "road_car", "id": "parked", "region": "approach", "location_cm": [0, 600, 0]}
+        ])
+        invalid = {**copy.deepcopy(current), "detail_kits": [
+            {"kind": "road_car", "id": "unrequested", "region": "approach", "location_cm": [0, 600, 0]}
+        ]}
+        with (patch("alct_layout.author.shutil.which", return_value="codex"),
+              patch("alct.detail_kits.paper_structures", side_effect=AssertionError("Unexpected expansion")),
+              patch("alct_layout.author.ask_codex", side_effect=[
+                  self.city_plan(("junction",)), invalid, copy.deepcopy(current), self.audit()]) as request):
+            result = author("Refine the entrance", None, self.layout["metrics"], current=current, max_attempts=2)
+        self.assertEqual([row["passed"] for row in result["attempts"]], [False, True])
+        self.assertEqual(result["attempts"][0]["stage"], "schema")
+        self.assertEqual(result["layout"], current)
+        self.assertIn("detail_kits", request.call_args_list[2].args[3])
+        self.assertIn("envelope_xy_cm", request.call_args_list[0].args[3])
+        self.assertEqual(result["review"]["city_plan"]["mode"], "revise")
+        self.assertEqual(compile_layout(result["layout"]), compile_layout(current))
+
+    def test_urban_author_fails_before_geometry_if_planning_evidence_stays_invalid(self):
+        invented = self.city_plan(("invented_wall",))
+        with (patch("alct_layout.author.shutil.which", return_value="codex"),
+              patch("alct_layout.author.ask_codex", return_value=invented) as request):
+            with self.assertRaises(BlockoutError) as caught:
+                author("Plan the public entrance", None, self.layout["metrics"], task_profile="urban-block@1")
+        self.assertEqual(caught.exception.details["code"], "INVALID_CITY_PLAN")
+        self.assertEqual(request.call_count, 2)
+        self.assertIn("Correct the JSON contract", request.call_args_list[1].args[3])
 
     def test_design_audit_blocks_same_snapshot_in_builder_after_reload(self):
         draft = self.measured_layout()
@@ -358,6 +536,69 @@ class PaperLayoutTest(unittest.TestCase):
             self.assertEqual(result["map"], target)
             self.assertGreater(result["verification"]["actor_count"], 0)
             self.assertTrue(package.exists())
+
+    def test_explicit_replacement_binds_to_disk_and_backs_up_previous_owner(self):
+        with TemporaryDirectory() as d:
+            project = Path(d) / "Paper.uproject"
+            project.touch()
+            editor = Editor(project, None)
+            builder = Builder(editor)
+            target = "/Game/Tests/PaperReplacement"
+            package = editor.level_file(target)
+            package.parent.mkdir(parents=True)
+            draft = copy.deepcopy(self.layout)
+            draft["id"] = "replacement"
+            fail_verify = False
+
+            def run_editor(action, **kwargs):
+                if action == "apply":
+                    if "replace_paper" in kwargs:
+                        self.assertTrue(kwargs["replace_paper"])
+                        self.assertIsNone(kwargs["previous"])
+                        self.assertEqual(kwargs["base_sha256"], file_hash(package))
+                        self.assertEqual(set(kwargs["workspace"]), {"geo_paper_" + self.layout["id"]})
+                    package.write_text(kwargs["plan"]["plan_id"], encoding="utf-8")
+                    return {"package_sha256": file_hash(package)}
+                self.assertEqual(action, "verify")
+                self.assertEqual(set(kwargs["workspace"]), {kwargs["plan"]["plan_id"]})
+                if fail_verify:
+                    raise BlockoutError("EDITOR_FAILED", "Expected replacement reload failure.")
+                return {"actor_count": len(kwargs["plan"]["objects"])}
+
+            with (patch.object(editor, "apply_lock", side_effect=nullcontext),
+                  patch.object(editor, "run", side_effect=run_editor) as ue):
+                initial = builder.preview(self.layout, target, "new")
+                builder.commit(self.layout, target, "new", initial["approval"])
+                package.write_bytes(b"saved manual edits")
+                with self.assertRaises(BlockoutError) as error:
+                    builder.preview(draft, target, "existing")
+                self.assertEqual(error.exception.details["code"], "LAYOUT_MISMATCH")
+                preview = builder.preview(draft, target, "replace")
+                self.assertEqual(preview["replacement"]["previous_layouts"], [self.layout["id"]])
+                self.assertEqual(preview["base_sha256"], file_hash(package))
+                self.assertEqual(ue.call_count, 2)
+
+                package.write_bytes(b"newer manual edits")
+                with self.assertRaises(BlockoutError) as error:
+                    builder.commit(draft, target, "replace", preview["approval"])
+                self.assertEqual(error.exception.details["code"], "STALE_APPROVAL")
+                self.assertEqual(ue.call_count, 2)
+                preview = builder.preview(draft, target, "replace")
+                fail_verify = True
+                with self.assertRaisesRegex(BlockoutError, "Expected replacement reload failure"):
+                    builder.commit(draft, target, "replace", preview["approval"])
+                self.assertEqual(package.read_bytes(), b"newer manual edits")
+                fail_verify = False
+                replaced = builder.commit(draft, target, "replace", preview["approval"])
+
+            backup = Path(replaced["replacement"]["backup_package"])
+            self.assertEqual(backup.read_bytes(), b"newer manual edits")
+            self.assertEqual(set(read_path(backup.parent / "workspace.json")["documents"]),
+                             {"geo_paper_" + self.layout["id"]})
+            updated, (workspace, state, *_) = builder.prepare(draft, target, "existing")
+            self.assertEqual(set(state["documents"]), {"geo_paper_replacement"})
+            self.assertEqual(updated["changes"]["create"], 0)
+            self.assertTrue((workspace.index.parent / ("paper_" + self.layout["id"]) / "revision_001.json").is_file())
 
 
 if __name__ == "__main__":

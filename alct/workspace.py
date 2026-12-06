@@ -114,12 +114,17 @@ class GeometryWorkspace:
         records = state["documents"]
         members = {name: info["plan_sha256"] for name, info in records.items()}
         owner = plan["plan_id"]
+        replacing = bool(rebase and rebase.get("replace"))
         before = rebase["base_sha256"] if rebase else state["package_sha256"]
         pending = read_path(self.journal) if self.journal.is_file() else None
         if pending and (pending["document"], pending["request_sha256"], pending["before"]) != (
             document, entry["request_sha256"], state
         ):
             raise BlockoutError("PENDING_COMMIT", "Retry the unfinished geometry request before editing the shared map.")
+        if replacing:
+            directory = self.index.parent / "replacement_backups" / entry["request_sha256"][:24]
+            saved_package = directory / self.package.name
+            entry["result"]["replacement"]["backup_package"] = str(saved_package)
         if not pending:
             if self.package_hash() != before:
                 raise BlockoutError("EXTERNAL_EDIT", f"{self.map} changed or is missing. Inspect it before editing.")
@@ -127,18 +132,29 @@ class GeometryWorkspace:
                 shutil.copyfile(self.package, self.backup)
                 if file_hash(self.backup) != before:
                     raise BlockoutError("STALE_STATE", "The shared map changed while backing it up.")
+            if replacing:
+                directory.mkdir(parents=True, exist_ok=True)
+                if not saved_package.is_file():
+                    staged_package = saved_package.with_suffix(".tmp")
+                    shutil.copyfile(self.backup, staged_package)
+                    os.replace(staged_package, saved_package)
+                if file_hash(saved_package) != before:
+                    raise BlockoutError("RECOVERY_REQUIRED", "覆盖前的关卡备份与预览版本不同。")
+                write_json(directory / "workspace.json", state)
             pending = {"document": document, "request_sha256": entry["request_sha256"], "before": state,
                        "batch": batch, "navigate": navigate}
             if rebase:
                 pending["base_sha256"] = before
             write_json(self.journal, pending)
 
+        if replacing and (not saved_package.is_file() or file_hash(saved_package) != before):
+            raise BlockoutError("RECOVERY_REQUIRED", "覆盖前的关卡备份缺失或与预览版本不同。")
         actual = self.package_hash()
         retry = actual != before
         if retry and (actual is None or actual != pending.get("written_sha256")):
             raise BlockoutError("EXTERNAL_EDIT", "The shared map changed during an unfinished commit.")
         timings = {}
-        undo_plan = previous if owner in records else None
+        undo_plan = previous if owner in records and not replacing else None
         native = "heightfield" in plan or (undo_plan is not None and "heightfield" in undo_plan)
         target = {"workspace_map": self.map} if self.map != GEOMETRY_MAP else {}
         try:
@@ -149,6 +165,7 @@ class GeometryWorkspace:
                     "apply", native_plugin=native, plan=plan, previous=undo_plan, base_sha256=before,
                     workspace=members, **target,
                     **({"reconcile": rebase["inspection"]} if rebase and "inspection" in rebase else {}),
+                    **({"replace_paper": True} if replacing else {}),
                 )
                 pending["written_sha256"] = write_result.pop("package_sha256")
                 pending["write_report"] = write_result
@@ -159,7 +176,7 @@ class GeometryWorkspace:
                 raise BlockoutError("EXTERNAL_EDIT", "The shared map changed before verification.")
             progress("verify")
             started = perf_counter()
-            members[owner] = digest(plan)
+            members = {owner: digest(plan)} if replacing else {**members, owner: digest(plan)}
             verification = self.editor.run("verify", native_plugin=native, plan=plan, workspace=members, **target)
             accepted = verification.get("heightfield", {}).get("manual_sha1")
             imported=pending.get("write_report",{}).get("heightfield_write",{})
@@ -184,7 +201,7 @@ class GeometryWorkspace:
         entry["result"]["verification"] = verification
         entry["verification"] = verification
         new_record = {"revision": plan["revision"], "plan_sha256": members[owner], "heightfield": "heightfield" in plan}
-        after = {"package_sha256": sha, "documents": {**records, owner: new_record}}
+        after = {"package_sha256": sha, "documents": {owner: new_record} if replacing else {**records, owner: new_record}}
         pending.update(entry=entry, after=after)
         write_json(self.journal, pending)
         self.finish(pending)

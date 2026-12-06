@@ -13,16 +13,16 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 from alct.blockout import GEOMETRY_MAP, BlockoutError, canonical, load_json
-from alct.detail_kits import catalogue
 from alct.editor import Editor, read_path
 from alct.heightfield import GRID_SIZES, MAX_CELL_CM, MIN_CELL_CM, encode_heightmap, terrain_source, visible_heights
 
-from .author import author, expand_detail_kits
+from .author import author, review_city
 from .build import Builder
 from .design import AGLS
 from .graybox import layout_terrain, read_level_terrain
 from .model import compile_layout
 from .scene import scene
+from .task_profiles import DEFAULT_TASK_PROFILE, get_task_profile, task_profile_options
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,9 +128,12 @@ class Handler(BaseHTTPRequestHandler):
             name, mime = ASSETS[path]
             self.send(200, (UI / name).read_bytes(), mime)
         elif path == "/api/workbench":
+            from alct.detail_kits import catalogue
+
             with self.server.job_lock:
                 jobs = sum(job["status"] == "running" for job in self.server.jobs.values())
             self.send(200, {"active_jobs": jobs, "graybox": True, "manual_reconcile": True, "quality_checks": True,
+                            **task_profile_options(),
                             "detail_kits": catalogue(), "heightmap": {"format": "r16", "height_step_cm": 1,
                                 "max_vertices_per_axis": GRID_SIZES[-1] + 1,
                                 "horizontal_spacing_cm": [MIN_CELL_CM, MAX_CELL_CM], "manual_edit_layer": "ALCT_Manual",
@@ -138,6 +141,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/start":
             self.send(200, {"key": self.server.key, "project": self.server.editor.project.stem,
                             "example": self.server.demo, "metrics": self.server.metrics,
+                            **task_profile_options(),
                             "pawn_path": AGLS_PAWN if (self.server.editor.project.parent / "Content"
                                                      / (AGLS_PAWN.removeprefix("/Game/") + ".uasset")).is_file()
                             else "", "shared": GEOMETRY_MAP})
@@ -190,6 +194,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/scene":
             return scene(data["layout"])
         if path == "/api/detail-kits":
+            from alct.detail_kits import expand_detail_kits
+
             layout = expand_detail_kits(data["layout"], data["detail_kits"])
             compile_layout(layout)
             return {"layout": layout}
@@ -219,15 +225,36 @@ class Handler(BaseHTTPRequestHandler):
             return {"layout": layout, "review": builder.review(layout)}
         if path == "/api/preview":
             return builder.preview(data["layout"], data["map"], data["mode"])
-        if path == "/api/author":
+        if path in {"/api/author", "/api/city-plan"}:
+            if "detail_kits" in data:
+                raise BlockoutError("EXPLICIT_DETAIL_REQUIRED", "请通过 /api/detail-kits 主动添加已选构件。")
+            task_profile = data.get("task_profile")
+            if "task_profile" in data:
+                get_task_profile(task_profile)
             metric = data.get("metrics") or self.server.metrics
             if metric and self.server.metrics:
                 for key in ("capsule_diameter_cm", "capsule_height_cm", "step_cm", "slope_deg"):
                     if abs(metric[key] - self.server.metrics[key]) > .1:
                         raise BlockoutError("PROJECT_METRIC", f"{key} 与现有 AGLS 角色尺度不符。")
+            if path == "/api/city-plan":
+                current = data["current"]
+                if not isinstance(current, dict):
+                    raise BlockoutError("INVALID_LAYOUT", "请选择要审查的城市草案。")
+                task = get_task_profile(task_profile or current.get("task_profile", DEFAULT_TASK_PROFILE))
+                if not task.get("city_planning"):
+                    raise BlockoutError("INVALID_TASK_PROFILE", "规划审查需要城市街区任务配置。")
+
+                def plan(progress):
+                    report = review_city(data.get("brief", ""), data.get("attachment"),
+                                         metric or current.get("metrics"), current, progress, profile=self.server.profile)
+                    builder.record_city_plan(current, report)
+                    return {"city_plan": report}
+
+                return self.server.enqueue(plan, message="准备城市规划审查")
+
             def generate(progress):
                 result = author(data["brief"], data.get("attachment"), metric, data.get("current"),
-                                progress, profile=self.server.profile)
+                                progress, profile=self.server.profile, task_profile=task_profile)
                 builder.record_audit(result)
                 return result
             return self.server.enqueue(generate)

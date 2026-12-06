@@ -1,0 +1,25 @@
+---
+name: alct-paper-layout
+description: Use ALCT Paper Layout to turn a level brief, references or paper whitebox into a reviewable UE5 layout, revise a draft, or build an approved Level. Covers scale, routes, urban planning, editable layout data, and UE handoff.
+---
+
+# ALCT Paper Layout
+
+## Connect to the workspace
+
+- Locate the ALCT checkout and intended `.uproject`. The usual workbench URL is `http://127.0.0.1:8765/`. Verify the project and project metrics through `GET /api/start`. Keep the session key in memory. Start a stopped instance using the instructions in the checkout's `docs/paper-layout-ai-install.md`. Leave active build jobs running.
+- Follow `docs/paper-design-rules.md` for generation and review. Use measured capsule, speed, step and slope values from the project. Carry the saved `task_profile` forward when revising a draft. Add optional detail kits only when the user selects them.
+- Use `alct-agent` for independent object planning, operation discovery and narrowly scoped geometry edits.
+
+## Check urban routes and entrances
+
+- Use the city planning pass in `urban-block@1`. For an existing draft, `POST /api/city-plan` with `current` and an optional `brief`, then poll the returned job. The planning record stays attached to the matching draft. Use the upstream Open World City Planner Skill when installed and relevant to broader planning, or the rubric shipped with ALCT under `docs/references/open-world-city-planner`.
+- Follow each usable route from the street or parcel edge through its actual entrance. Check separate pedestrian, vehicle and service movements against paved surfaces, physical walls, entrances, grade changes, stair landings and clearances. Use geometry measurements to resolve suspected crossings. Report unresolved movement and camera tests as pending.
+- If the user requests easier UE outliner editing, use `ue_actor_groups` for static components that should move as one group, such as a main road or a local street network. Preserve source component IDs for edits and preview the resulting Actor counts.
+
+## Generate, review and hand off
+
+1. Record the required spaces, adjacency, flow, metrics and review scope. Identify the source of each constraint and record assumptions that affect dimensions or access.
+2. Generate or revise the layout. Read deterministic checks and independent design findings, then verify the affected geometry. Inspect real openings, route support, headroom and landings. At facade, slab and paving joins, check for nearly coplanar visible faces. Trim hidden overlap while preserving the visible shape, support and openings. Use a moving UE viewpoint to verify flicker when possible.
+3. Present the fixed 45° view, editable source and any open review items. For API use, save with `/api/save` and reopen the returned relative URL in the workbench to verify the draft.
+4. Build after confirmation of the specific layout and UE target. Use **指定现有 Level** for incremental edits and their supported UE overrides. Use **覆盖已有 Level** for an explicit full replacement of a previously built Paper Level. Preview the package path and backup location, and let the user click **确认覆盖** when they retain that step. Wait for save and independent reload if authorized to build. Report the package path, revision, Actor count and any pending runtime checks.
