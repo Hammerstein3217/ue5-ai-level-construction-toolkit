@@ -17,6 +17,10 @@ description: Use ALCT Paper Layout to turn a level brief, references or paper wh
 - Follow each usable route from the street or parcel edge through its actual entrance. Check separate pedestrian, vehicle and service movements against paved surfaces, physical walls, entrances, grade changes, stair landings and clearances. Use geometry measurements to resolve suspected crossings. Report unresolved movement and camera tests as pending.
 - If the user requests easier UE outliner editing, use `ue_actor_groups` for static components that should move as one group, such as a main road or a local street network. Preserve source component IDs for edits and preview the resulting Actor counts.
 
+## Revisit a level with playable spawn or exit points
+
+When the brief includes spawn or extraction, inspect the actual active level and GameMode. Use solid geometry at player eye height to assess spawn exposure and a capsule sweep to check the first steps. Place the exit trigger within the host facility's working space. Walk there in PIE and check the interaction in the intended state. Keep stable point IDs on paper when round-tripping editor actors. The optional source example in `examples/raid_workflow` covers tagged PlayerStarts, exit triggers, and socket transforms.
+
 ## Generate, review and hand off
 
 For enclosed room/corridor entries and bends, declare both wall-end pairs in each connection's `wall_junctions` as described in `docs/paper-design-rules.md`. The compiler fits actual wall faces. Check the returned seam and clear-width measurements and preserve explicitly open ends.

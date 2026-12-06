@@ -14,7 +14,7 @@ AI 从当前输入判断物体结构与拆分粒度，并记录部位与 Geometr
 
 ## 开始使用
 
-从 GitHub 克隆或下载默认分支以使用本文介绍的工作流。已有的 [v0.6.0 发布包](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0) 包含该版本的工作台和适用于 UE 5.8.4 / Win64 的 ALCTEditor 插件。
+从 [v0.7.0 发布页](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.7.0) 下载源码与规则包，或克隆默认分支。地形扩展沿用 [v0.6.0 的 ALCTEditor 插件](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0)，其 Win64 二进制对应 UE 5.8.4。
 
 已验证的环境为 Windows、Python 3.11 和 UE 5.8.4。一般白盒构建使用 UE 的 Python Script Plugin 与 Geometry Scripting，原生地形读写还需要与引擎构建匹配的 ALCTEditor 插件。AI 生成、修改和审查需要已登录的 Codex CLI。PDF 参考输入需要 `pdftoppm`。打开示例、导入布局 JSON、纸面测量和确认构建可在本地使用。
 
@@ -61,6 +61,7 @@ $Editor = "$UE/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 | 安装、编辑、读回地形、构建或覆盖 | [Paper Layout 手册](docs/paper-layout.md) · [安装与本机接口](docs/paper-layout-ai-install.md) |
 | 设计、城市动线、接缝和 UE 审查 | [Paper Layout 设计规则](docs/paper-design-rules.md) · [Open World City Planner](https://github.com/Hammerstein3217/open-world-city-planner) |
 | 参数几何、批次操作和局部编辑 | [几何操作手册](docs/geometry-workflow.md) · [AI 调用指南](docs/ai-integration.md) · [Geometry 2.0 Schema](schema/geometry-2.0.json) |
+| 随机出生、撤离和点位读回 | [UE 编辑器示例源码](examples/raid_workflow/README.md) |
 | 查看可运行输入 | [水闸检修站布局](examples/paper_layout.json) · [Geometry 批次](examples/geometry_batch.json) |
 | 理解架构与验证覆盖 | [架构与职责](docs/ALCT-Architecture-Refactor.md) · [任务配置](docs/ALCT-Task-Profile-Spec.md) · [内核能力与验证矩阵](docs/kernel-audit.md) |
 

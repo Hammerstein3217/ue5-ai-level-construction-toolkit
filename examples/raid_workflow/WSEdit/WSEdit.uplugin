@@ -1,0 +1,1 @@
+{"FileVersion":3,"Version":1,"VersionName":"1","FriendlyName":"Wangshu Blueprint author","EnabledByDefault":false,"Installed":false,"CanContainContent":false,"Modules":[{"Name":"WSEdit","Type":"Editor","LoadingPhase":"PostEngineInit"}]}
