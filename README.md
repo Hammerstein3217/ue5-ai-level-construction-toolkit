@@ -1,52 +1,67 @@
 # ALCT for Unreal Engine 5
 
-**AI Level Construction Toolkit** 将白盒表示为可查询、可编辑、可重新构建的几何数据。它提供两层工具。几何内核负责创建、查询、编辑和保存 UE 几何。Paper Layout 工作台负责把关卡需求转成布局，组织审查，并在用户确认后调用内核构建关卡。
+**AI Level Construction Toolkit** 用可编辑数据制作 Unreal Engine 5 关卡白盒和多边形几何。你可以从一份关卡需求生成布局、审查动线、预览并构建 UE Level，也可以直接用 JSON 创建、组合和修改单件几何。构建后的草案、对象 ID 和修订记录可继续用于编辑。
 
-## 下载与安装
+| 工具 | 能做什么 |
+| --- | --- |
+| **Paper Layout 工作台** | 从文字、参考图、PDF 或布局 JSON 开始，检视固定 45° 白盒、区域、路线、尺寸、组件和估时。按项目角色尺寸审查净空、坡度、承托与通行连接。 |
+| **城市街区规划** | 在城市街区配置下，先审查道路层级、建筑入口、地块、步行和车行动线，再按可追溯的规划记录生成或修改布局。可在构建时按主路、支路等分组合并静态几何，草案仍可按源构件编辑。 |
+| **Geometry 2.0** | 通过批次操作创建参数形体、拉伸、放样和显式网格。支持定义与实例复用、局部变换、形状与拓扑编辑、组合、查询、版本记录和撤销重做。 |
+| **Landscape** | 导入 16 位 R16 高度图，或从已保存的 UE Level 读取 ALCT 托管地形。生成层与手工雕刻层分别保存，可还原到另一关卡。 |
+| **UE 构建和校验** | 在构建前展示目标和改动范围。保存关卡后独立重载并核对 Actor 与构建记录。 |
 
-| 入口 | 适用场景 | 安装资料 |
-| --- | --- | --- |
-| **Paper Layout v0.6.0** | 从参考图制作可审查的 UE 白盒，双向读写地形高度图 | [下载发布包](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0) · [AI 代理安装与验收](docs/paper-layout-ai-install.md) |
-| **ALCT 几何命令行** | 通过 JSON 批次编辑结构、曲面、拓扑与地形 | [操作手册](docs/geometry-workflow.md) · [AI 调用指南](docs/ai-integration.md) |
-| **ALCTEditor 原生模块** | 在支持的引擎构建中使用 Landscape 等原生扩展 | [UE 5.8.4 / Win64 插件包](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0) |
+AI 从当前输入判断物体结构与拆分粒度，并记录部位与 Geometry ID 的对应关系。Geometry 2.0 执行可查询的通用几何操作。场景指导由 Paper Layout 的通用关卡、室内关卡或城市街区配置提供。现有构件库可由用户显式选用。
 
-Paper Layout 发布包包含工作台、内核、UE 脚本桥、预编译的 ALCTEditor、示例与文档。已验证的环境为 Windows、Python 3.11、UE 5.8.4 和 AGLS v2.0.1。工作台的白盒构建通过 UE 自带的 Python Script Plugin 和 Geometry Scripting 执行。AI 生成和返修使用已登录的 Codex CLI，PDF 参考图需要 `pdftoppm`。导入 JSON、预览和构建可在本地直接执行。
+## 开始使用
 
-解压后在 `README.md` 所在目录运行以下命令，将路径替换为本机安装位置。在浏览器打开 [Paper Layout 工作台](http://127.0.0.1:8765/)。
+从 GitHub 克隆或下载默认分支以使用本文介绍的工作流。已有的 [v0.6.0 发布包](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0) 包含该版本的工作台和适用于 UE 5.8.4 / Win64 的 ALCTEditor 插件。
+
+已验证的环境为 Windows、Python 3.11 和 UE 5.8.4。一般白盒构建使用 UE 的 Python Script Plugin 与 Geometry Scripting，原生地形读写还需要与引擎构建匹配的 ALCTEditor 插件。AI 生成、修改和审查需要已登录的 Codex CLI。PDF 参考输入需要 `pdftoppm`。打开示例、导入布局 JSON、纸面测量和确认构建可在本地使用。
+
+在仓库根目录运行以下命令，把 UE 安装目录和工程路径换成你的实际位置。随后打开 [Paper Layout 工作台](http://127.0.0.1:8765/)。
 
 ```powershell
 $UE = 'C:/Program Files/Epic Games/UE_5.8'
 $Project = 'D:/Projects/MyProject/MyProject.uproject'
 $Python = "$UE/Engine/Binaries/ThirdParty/Python3/Win64/python.exe"
+$Editor = "$UE/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 
-& $Python -m alct_layout --project $Project --editor "$UE/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
+& $Python -m alct_layout --project $Project --editor $Editor --port 8765
 ```
 
-## Paper Layout 工作流
+### 从布局到 UE
 
-1. **定义需求和角色尺度。** 提供文字或参考图，或导入结构化 JSON。确认角色胶囊、跑速、台阶和坡度，用实际尺寸建立区域、连接及路线。
-2. **生成并审查布局。** 程序复算净空、承托、尺寸和动线，随后由 AI 独立检查需求、主线与支路、体量、引导、节奏及可验证性。意见附结构或路段 ID，生成流程可按意见返修，默认最多三轮。
-3. **检视构件。** 从固定 45° 斜俯视角拖动和缩放，查看结构、组件、ALCT 表达式和流程估时。组件支持 `color_hex`，配色随布局保存，并用于 UE 构建。
-4. **预览并确认构建。** 选择共用关卡、新建关卡或指定现有关卡。预览显示对象变更，确认后在一个目标 Level 中构建。工作台显示写入、重载校验及保存源数据的进度。
-5. **进入 UE 验收。** 构建结果提供目标路径和 Actor 校验数量。角色跑图、镜头、NavMesh 以及玩法仍需在目标工程验证。
+1. 打开内置的**水闸检修站**，或提供文字、参考图和角色尺度以制作草案。也可导入已有的 Paper Layout JSON。
+2. 检视区域、路线、实际几何和审查结果。街区项目选择 **城市街区**，可先生成带证据、修改建议和验证条件的规划记录。
+3. 点击 **预览构建**，选择目标并核对预览。编辑现有 UE 关卡前，先保存关卡并切换出去。
+4. 确认构建，等待 UE 独立重载校验。进入 UE 实测角色通行、镜头、NavMesh 或车辆转弯。Paper 分数和重载结果分别反映纸面测量和存盘校验。
 
-快速试用可从工作台内置的**水闸检修站**开始，检查回梯、封闭外壳、泵组拆件和组件配色。写入现有目标时使用单一、非 World Partition 的 Level，并先从前台编辑器切出该关卡。ALCT 根据布局 ID 跟踪对象归属。保留 `Saved/ALCT` 中的布局及修订数据，便于后续查询和构建。
-
-在 **地形高度图** 中可导入 16 位 R16 文件，也可从已保存的 UE Level 读取 Landscape。ALCT 托管地形会分开保留生成层和手工雕刻层，通过 **预览构建** 可将两层还原到新关卡。已支持的网格和坐标要求见[高度图流程](docs/geometry-workflow.md#16-位高度图与手工雕刻)。
-
-## 技术资料
-
-| 文档 | 内容 |
+| 构建目标 | 用法 |
 | --- | --- |
-| [Paper Layout 操作手册](docs/paper-layout.md) | 输入格式、角色数据、预览、构建与源数据目录 |
-| [白盒设计与审查方法](docs/paper-design-rules.md) | 设计顺序、六项审查标准及参考资料 |
-| [Paper Layout schema](schema/paper-layout-1.0.json) · [示例](examples/paper_layout.json) | 区域、路线、结构和组件的可编辑数据 |
-| [几何操作 schema](schema/geometry-2.0.json) | 参数形体、放样、SDF、形变、网格和地形操作 |
-| [内核规格](docs/spec.md) · [能力与验证矩阵](docs/kernel-audit.md) | 内核边界、开发规格与验收记录 |
+| **新建 Level** | 将当前草案构建到一个未使用的包路径。 |
+| **指定现有 Level** | 增量更新目标内的布局。当前布局的受支持 UE 手工修改可按[同步流程](docs/paper-layout.md#指定现有-level-时保留手工修改)保留。 |
+| **覆盖已有 Level** | 用当前草案替换整个已由 Paper Layout 管理的目标关卡。输入目标路径、检查预览并单独确认。工具先备份原关卡与施工索引，纯 UE 手工改动保存在备份中。 |
+| **共用 ALCT Level** | 在固定的共用工作关卡中管理 ALCT 几何。 |
+
+指定、覆盖的目标使用不带 World Partition、子关卡或外部 Actor 包的单一 Level。保存 `Saved/ALCT` 中的草案、施工记录和校验数据，便于继续编辑。
+
+### 用 AI 操作几何
+
+在 Codex 中可使用仓库提供的 [alct-agent](skills/alct-agent/SKILL.md) 和 [alct-paper-layout](skills/alct-paper-layout/SKILL.md)。将各 Skill 目录完整复制到 Codex 可发现的 Skill 路径即可，保留其引用文件。独立物体从[结构规划记录](skills/alct-agent/references/structure-plan.md)和实际能力查询开始，关卡、动线和施工使用 Paper Layout。
 
 ```powershell
-& $Python -m alct capabilities
+& $Python -m alct capabilities --geometry-only
 & $Python -m unittest discover -s tests -q
 ```
 
-工作台仅监听本机回环地址。启动 AI 生成时，提供的文本及参考图会交给已配置的 Codex CLI 处理。关卡提交、项目资产读写和源数据保存由本地 UE 工程完成。
+## 文档与示例
+
+| 我想了解 | 入口 |
+| --- | --- |
+| 安装、编辑、读回地形、构建或覆盖 | [Paper Layout 手册](docs/paper-layout.md) · [安装与本机接口](docs/paper-layout-ai-install.md) |
+| 设计、城市动线、接缝和 UE 审查 | [Paper Layout 设计规则](docs/paper-design-rules.md) · [Open World City Planner](https://github.com/Hammerstein3217/open-world-city-planner) |
+| 参数几何、批次操作和局部编辑 | [几何操作手册](docs/geometry-workflow.md) · [AI 调用指南](docs/ai-integration.md) · [Geometry 2.0 Schema](schema/geometry-2.0.json) |
+| 查看可运行输入 | [水闸检修站布局](examples/paper_layout.json) · [Geometry 批次](examples/geometry_batch.json) |
+| 理解架构与验证覆盖 | [架构与职责](docs/ALCT-Architecture-Refactor.md) · [任务配置](docs/ALCT-Task-Profile-Spec.md) · [内核能力与验证矩阵](docs/kernel-audit.md) |
+
+工作台监听本机回环地址。启动 AI 流程时，所提供的需求和参考会交给已配置的 Codex CLI 处理。关卡和施工数据保存在本地 UE 工程。

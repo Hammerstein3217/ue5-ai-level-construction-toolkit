@@ -74,12 +74,17 @@ async function run(task) {
 }
 
 function refreshActions() {
-  for (const id of ["author", "save", "download", "open-json", "demo", "preview", "probe", "apply-metrics"]) {
+  for (const id of ["save", "download", "open-json", "demo", "preview", "probe", "apply-metrics"]) {
     $(id).disabled = state.busy;
   }
   $("open-draft").disabled = state.busy || !state.key;
+  $("task-profile").disabled = state.busy || !state.defaultTaskProfile;
+  $("author").disabled = $("task-profile").disabled;
   $("load-draft").disabled = state.busy || !$("draft-select").value;
   $("revise").disabled = state.busy || !state.layout;
+  const urban = state.taskProfiles?.[$("task-profile").value]?.city_planning === true;
+  $("city-plan").hidden = !urban;
+  $("city-plan").disabled = state.busy || !state.layout || !urban;
   $("open-terrain").disabled = state.busy || !state.layout;
   $("terrain-import").disabled = state.busy;
   $("terrain-read-level").disabled = state.busy;
@@ -195,6 +200,9 @@ async function showLayout(layout, review = null, keepView = false) {
   state.viewport.setScene(scene);
   if (state.layout?.id !== layout.id) {
     $("route-overlay").checked = !denseRoutes(layout);
+  }
+  if (!keepView || state.layout?.task_profile !== layout.task_profile) {
+    $("task-profile").value = layout.task_profile ?? state.defaultTaskProfile;
   }
   state.layout = layout;
   state.review = result;
@@ -465,8 +473,10 @@ function renderReview() {
   const r = state.review;
   panel.replaceChildren();
   const score = element("div", undefined, "score" + (r.passed ? "" : " bad"));
+  const verdict = !r.passed ? "需要修改" :
+    (r.city_plan?.mode === "review" && !r.design_review ? "纸面量化通过" : "可提交确认");
   score.append(element("strong", r.score + " / 100"),
-    element("span", r.passed ? "可提交确认" : "需要修改", "pill"));
+    element("span", verdict, "pill"));
   panel.append(score);
   const list = element("div", undefined, "score-list");
   for (const [key, name] of Object.entries(groupNames)) {
@@ -499,6 +509,28 @@ function renderReview() {
     }
     panel.append(issues);
   } else panel.append(element("p", "几何与尺度检查通过。"));
+  if (r.city_plan) {
+    const plan = r.city_plan;
+    const modes = {review:"现状审查", create:"生成前规划", revise:"返修前规划"};
+    panel.append(element("h3", "城市规划 · " + modes[plan.mode]));
+    for (const [heading, rows] of [["保留条件", plan.preserve], ["待核实", plan.unknowns], ["UE 验证计划", plan.ue_checks]]) {
+      if (!rows.length) continue;
+      const card = element("details", undefined, "design-check");
+      const list = element("ul", undefined, "playtest-list");
+      rows.forEach(row => list.append(element("li", row)));
+      card.append(element("summary", heading), list);
+      panel.append(card);
+    }
+    const basis = {brief:"需求", reference:"参考", draft:"草案", inference:"推断"};
+    for (const row of plan.decisions) {
+      const card = element("details", undefined, "design-check");
+      card.open = row.priority === "P0";
+      card.append(element("summary", row.priority + " · " + row.id),
+        element("p", basis[row.basis] + " · " + row.evidence), element("p", row.change), element("p", row.check));
+      if (row.refs.length) card.append(element("small", row.refs.join(" · ")));
+      panel.append(card);
+    }
+  }
   if (r.design_review) {
     const audit = r.design_review;
     const states = {passed: "通过", needs_revision: "需要修改", pending: "未完成"};
@@ -685,7 +717,7 @@ $("save").onclick = () => run(async () => {
   status("草案已保存 · " + state.layout.title);
 });
 
-async function authorLayout(revision) {
+async function authorInputs(revision) {
   let brief = $("brief").value;
   let attachment = null;
   if (state.file) {
@@ -703,8 +735,13 @@ async function authorLayout(revision) {
       });
     }
   }
-  const generated = await job("/api/author", {brief, attachment, metrics:state.metrics,
-    current:revision ? state.layout : null});
+  return {brief, attachment, metrics:state.metrics,
+    task_profile:$("task-profile").value,
+    current:revision ? state.layout : null};
+}
+
+async function authorLayout(revision) {
+  const generated = await job("/api/author", await authorInputs(revision));
   state.attempts = generated.attempts;
   state.tab = "review";
   await showLayout(generated.layout, generated.review);
@@ -713,6 +750,14 @@ async function authorLayout(revision) {
 }
 $("author").onclick = () => run(() => authorLayout(false));
 $("revise").onclick = () => run(() => authorLayout(true));
+$("task-profile").onchange = refreshActions;
+$("city-plan").onclick = () => run(async () => {
+  const {city_plan} = await job("/api/city-plan", await authorInputs(true));
+  state.review = {...state.review, city_plan};
+  state.tab = "review";
+  render();
+  status("城市规划审查已保存，可查看道路、入口和待验证项。");
+});
 
 function renderMetrics(metrics) {
   const panel = $("metric-fields"); panel.replaceChildren();
@@ -750,7 +795,11 @@ $("apply-metrics").onclick = () => run(async () => {
 function targetMode() {
   const mode = $("target-mode").value;
   $("target").readOnly = mode === "shared";
-  $("target").value = mode === "shared" ? state.shared : "/Game/Levels/Testing/ALCT/Paper_" + state.layout.id;
+  $("target").value = mode === "shared" ? state.shared :
+    mode === "replace" ? "" : "/Game/Levels/Testing/ALCT/Paper_" + state.layout.id;
+  $("target").placeholder = mode === "replace" ? "输入要覆盖的 Level 包路径" : "";
+  $("target-confirm-text").textContent = mode === "replace" ? "确认用当前草案替换整个目标 Level" : "确认布局与目标 Level";
+  $("build").textContent = mode === "replace" ? "确认覆盖" : "确认并构建";
   invalidateApproval();
 }
 
@@ -773,9 +822,10 @@ function showBuildProgress({kind, title, message, step, steps}) {
 
 function showBuildResult(data, steps) {
   const batches = data.verification.write_batches;
-  showBuildProgress({kind:"done", title:"构建完成", steps, message:
+  showBuildProgress({kind:"done", title:data.replacement ? "覆盖完成" : "构建完成", steps, message:
     "已保存并重新载入校验 · " + data.map + "\n修订 " + data.revision + " · 已核对 " +
     data.verification.actor_count + " 个 Actor" + (batches?.length ? " · 写入 " + batches.length + " 批" : "") +
+    (data.replacement?.backup_package ? "\n原关卡备份 " + data.replacement.backup_package : "") +
     "\n角色通行仍需在 UE 中试玩。"});
 }
 
@@ -803,16 +853,23 @@ $("preview").onclick = () => run(async () => {
   const changes = data.changes;
   const manual = data.manual_edits;
   const batch = data.performance;
-  $("build-preview").textContent = map + "\n修订 " + data.revision + " · 审查 " + data.score + " 分\n新增 " +
-    changes.create + " · 重建 " + changes.rebuild + " · 移动 " + changes.update + " · 删除 " + changes.remove +
+  const replacement = data.replacement;
+  $("build-preview").textContent = map + "\n修订 " + data.revision + " · 审查 " + data.score + " 分" +
+    (replacement ? "\n将替换整个 Level，包含原有 Actor 和地形。仅存在于目标关卡中的手工改动会留在备份中。" :
+      "\n新增 " + changes.create + " · 重建 " + changes.rebuild + " · 移动 " + changes.update + " · 删除 " + changes.remove) +
     (data.write_batches?.length ? "\n预计施工 " + data.write_batches.length + " 批" : "") +
-    (batch ? "\n合批后预计 " + batch.ue_actors + " 个 Actor，源构件仍可编辑。" : "") +
+    (batch ? "\n合批后预计 " + batch.ue_actors + " 个 Actor，源构件仍可编辑。" :
+      replacement ? "\n预计生成 " + changes.create + " 个 Actor。" : "") +
+    (batch?.actor_groups?.length ? "\n指定分组 " +
+      batch.actor_groups.map(row => row.id + " " + row.source_actors + " → " + row.ue_actors).join(" · ") : "") +
     (manual ? "\n保留场景手工改动 · 移动 " + manual.moved + " · 已删除 " + manual.deleted +
       " · 手工副本 " + manual.duplicates + " · 受保护 Actor " + manual.external_preserved : "") +
     (terrain ? `\n地形更新 ${terrain.changed_samples} 个采样 · 保留 ${terrain.manual_vertices} 个手工采样` : "") +
     (terrain?.overlap_vertices ? `\n其中 ${terrain.overlap_vertices} 个采样与手工雕刻重叠。请调整修改范围后再构建。` : "") +
     (terrain?.stale_manual_snapshot ? "\n关卡中的手工地形和草案快照不同。请先重新读取该关卡。" : "") +
-    (mode === "existing" ? "\n请在 UE 中保存目标关卡并切换到其他关卡。" : "");
+    (replacement ? "\n当前施工草案 " + replacement.previous_layouts.join("、") +
+      "\n备份目录 " + replacement.backup_directory : "") +
+    (mode === "existing" || mode === "replace" ? "\n请在 UE 中保存目标关卡并切换到其他关卡。" : "");
   $("build-preview").hidden = false; $("target-confirm-wrap").hidden = !state.approval;
   $("target-confirm").checked = false;
   status(state.approval ? "已预览。确认目标后可构建。" : "已预览。请处理地形预览中的提示。", !state.approval);
@@ -877,6 +934,13 @@ $("last-result").onclick = () => {
     const initial = await request("/api/start");
     state.key = initial.key; state.example = initial.example; state.metrics = initial.metrics;
     state.shared = initial.shared;
+    state.defaultTaskProfile = initial.default_task_profile;
+    state.taskProfiles = initial.task_profiles;
+    $("task-profile").replaceChildren(...Object.entries(state.taskProfiles).map(([id, profile]) => {
+      const option = element("option", profile.label);
+      option.value = id;
+      return option;
+    }));
     $("project").textContent = "UE · " + initial.project;
     $("pawn").value = initial.pawn_path;
     const draftId = new URLSearchParams(location.search).get("draft");

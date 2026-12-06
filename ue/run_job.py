@@ -579,12 +579,21 @@ def apply(editor, job):
     package = custom_package or (GEOMETRY_MAP if workspace else map_path(plan))
     target = editor.level_file(package)
     base = job["base_sha256"]
+    replacing = job.get("replace_paper", False)
+    require(not replacing or (custom_package and base and members and previous is None and not job.get("reconcile")),
+            "INVALID_TARGET", "Replacement requires an existing managed Paper Level.")
     expected_target_hash = base if workspace else None
     require((file_hash(target) if target.is_file() else None) == expected_target_hash,
             "STALE_STATE" if workspace else "MAP_EXISTS", package)
     source = None
     assets = preflight_assets(plan)
-    if base:
+    if replacing:
+        old_world = load_level(editor, package)
+        check_workspace(old_world, members, True)
+        world = u.EditorLoadingAndSavingUtils.new_blank_map(False)
+        require(world is not None, "LOAD_FAILED", "UE could not create a replacement map.")
+        members = {}
+    elif base:
         source = target if workspace else editor.level_file(map_path(previous))
         require(file_hash(source) == base, "STALE_STATE", str(source))
         # Native Landscape creation and editing require an isolated temporary world.
@@ -610,12 +619,12 @@ def apply(editor, job):
         world = u.EditorLoadingAndSavingUtils.new_blank_map(False)
         require(world is not None, "LOAD_FAILED", "UE could not create a blank map.")
     require(world_partition(world) == "unpartitioned", "UNSUPPORTED_CAPABILITY", "Expected a non-partitioned test map.")
-    protected = protected_actors(world, plan["plan_id"]) if custom_package and base else None
+    protected = protected_actors(world, plan["plan_id"]) if custom_package and base and not replacing else None
     with u.ScopedEditorTransaction("ALCT blockout revision") as transaction:
         try:
             if not previous and not geometry:
                 init_world(world, plan, new_terrain)
-            if workspace and not base:
+            if workspace and (not base or replacing):
                 init_world(world, {"plan_id": WORKSPACE_SETUP}, None)
             folder = "ALCT/" + plan["plan_id"].removeprefix("geo_")
             delta = change_summary(previous, plan)

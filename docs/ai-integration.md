@@ -6,7 +6,7 @@
 
 | 任务 | 调用 |
 | --- | --- |
-| 发现当前版本的操作与形状 | `python -m alct capabilities` |
+| 发现 Geometry 2.0 操作与形状 | `python -m alct capabilities --geometry-only` |
 | 读取文档修订 | `python -m alct geometry history geometry_demo` |
 | 查询对象及其形状 | `python -m alct geometry query geometry_demo --id <对象名>` |
 | 校验批次并预览变更 | `python -m alct geometry execute geometry_demo examples/geometry_batch.json --preview` |
@@ -14,6 +14,8 @@
 | 使用实际 UE 碰撞查询空间 | `python -m alct geometry raycast geometry_demo 100 0 400 100 0 0` |
 
 上表用 `python` 表示 Python 3.11 或与引擎一起安装的 Python 可执行文件。用可执行文件路径和参数列表调用 CLI。编排器可通过本地命令工具使用这一入口。
+
+按具体参考与编辑需求规划部位和几何单元。用 `alct-agent` Skill 的结构规划记录跟踪部位到几何实例的映射，操作批次继续使用 Geometry 2.0 Schema。用户明确选用已有构件时，使用 `alct detail list` 和 `alct detail build` 生成普通操作批次。
 
 ## 数据约定
 

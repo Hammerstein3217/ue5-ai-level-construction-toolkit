@@ -28,6 +28,7 @@ h3{font-size:13px;margin:12px 0 7px}
 p,label{font-size:12px;line-height:1.65;color:var(--muted)}
 label[for]{display:block;margin-bottom:4px}
 textarea,input[type=text],input[type=number],select{width:100%;border:1px solid #3b4d50;border-radius:6px;color:#e6eeee;background:#11191b;padding:8px;font-size:12px}
+#task-profile{margin-bottom:8px}
 textarea{resize:vertical;min-height:78px}
 .upload{display:flex!important;align-items:center;gap:7px;min-height:34px;margin:8px 0;padding:7px;border:1px dashed #465d5b;border-radius:6px;color:#b5cbc7;cursor:pointer}
 .upload>span:first-child{color:var(--green)}

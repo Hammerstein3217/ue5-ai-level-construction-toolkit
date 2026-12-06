@@ -7,6 +7,21 @@ from alct.blockout import fields
 
 HANDBOOK = Path(__file__).resolve().parents[1] / "docs" / "paper-design-rules.md"
 DESIGN_CHECKS = ("brief", "flow", "massing", "wayfinding", "pacing", "validation")
+AUDIT_FIELDS = {
+    "criterion": {"type": "string", "enum": list(DESIGN_CHECKS)},
+    "status": {"type": "string", "enum": ["pass", "revise"]},
+    "refs": {"type": "array", "items": {"type": "string"}},
+    "evidence": {"type": "string"},
+    "fix": {"type": "string"},
+}
+AUDIT_SCHEMA = {
+    "type": "object", "required": ["checks", "playtest"], "additionalProperties": False,
+    "properties": {
+        "checks": {"type": "array", "items": {"type": "object", "properties": AUDIT_FIELDS,
+                   "required": list(AUDIT_FIELDS), "additionalProperties": False}},
+        "playtest": {"type": "array", "items": {"type": "string"}},
+    },
+}
 CLEARANCE_USES = {"single_door", "double_door", "corridor", "stairs", "ramp"}
 AGLS = {
     "source": "AGLS 关卡 Layout 标准尺寸 §§2, 5",
@@ -29,7 +44,7 @@ def audit_response(value, layout):
     valid_ids = {row["id"] for name in ("regions", "connections", "routes", "structures") for row in layout[name]}
     results = {}
     for row in value["checks"]:
-        if not fields(row, {"criterion", "status", "refs", "evidence", "fix"}):
+        if not fields(row, set(AUDIT_FIELDS)):
             raise ValueError("每项审查需要 criterion、status、refs、evidence 和 fix。")
         key = row["criterion"]
         refs = row["refs"]

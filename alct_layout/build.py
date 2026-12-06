@@ -9,6 +9,7 @@ from alct.geometry import compiled
 from alct.reconcile import apply_overrides, extract_cluster_sources, merge_overrides
 from alct.workspace import GeometryWorkspace
 
+from .city_planner import snapshot_key
 from .design import combine_review
 from .model import compile_layout, identifier
 from .review import check
@@ -25,13 +26,28 @@ class Builder:
         return self.editor.saved / "paper_layout" / "audits" / f"{source_hash}.json"
 
     def record_audit(self, report):
-        path = self.audit_path(digest(report["layout"]))
+        layout = report["layout"]
+        path = self.audit_path(digest(layout))
         path.parent.mkdir(parents=True, exist_ok=True)
         write_json(path, report["review"]["design_review"])
+        if "city_plan" in report["review"]:
+            self.record_city_plan(layout, report["review"]["city_plan"])
+
+    def city_plan_path(self, source_hash):
+        return self.editor.saved / "paper_layout" / "city_plans" / f"{source_hash}.json"
+
+    def record_city_plan(self, layout, report):
+        path = self.city_plan_path(snapshot_key(layout))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, report)
 
     def review(self, layout):
         result = check(layout, self.metrics, self.profile)
-        path = self.audit_path(result["source_sha256"])
+        source_hash = result["source_sha256"]
+        path = self.audit_path(source_hash)
+        plan = self.city_plan_path(snapshot_key(layout))
+        if plan.is_file():
+            result["city_plan"] = read_path(plan)
         return combine_review(result, read_path(path) if path.is_file() else None)
 
     def build_profile(self, layout):
@@ -53,8 +69,9 @@ class Builder:
         return self.prepare(layout, package, mode)[0]
 
     def prepare(self, layout, package, mode):
-        if mode not in {"shared", "new", "existing"} or (mode == "shared") != (package == GEOMETRY_MAP):
-            raise BlockoutError("INVALID_TARGET", "请选择共用、新建或写入已有 Level，并与目标路径对应。")
+        if mode not in {"shared", "new", "existing", "replace"} or (mode == "shared") != (package == GEOMETRY_MAP):
+            raise BlockoutError("INVALID_TARGET", "请选择与目标路径对应的共用、新建、更新或覆盖模式。")
+        replacing = mode == "replace"
         # UE package paths are case-insensitive even on case-sensitive developer machines.
         if package.lower() == GEOMETRY_MAP.lower() and package != GEOMETRY_MAP:
             raise BlockoutError("INVALID_TARGET", "共用 Level 路径使用固定拼写。")
@@ -64,13 +81,18 @@ class Builder:
         document = "paper_" + layout["id"]
         pending = read_path(workspace.journal) if workspace.journal.is_file() else None
         if pending:
-            if pending["document"] != document or pending["batch"].get("layout_sha256") != digest(layout):
+            pending_replacing = bool((pending["batch"].get("reconcile") or {}).get("replace"))
+            if (pending["document"] != document or pending["batch"].get("layout_sha256") != digest(layout)
+                    or replacing != pending_replacing):
                 raise BlockoutError("PENDING_COMMIT", "请使用之前确认的布局重试未完成的提交。")
         state = workspace.state()
         if mode == "new" and state["package_sha256"] is not None:
             raise BlockoutError("MAP_EXISTS", "目标关卡已存在。请选择现有关卡模式或使用新路径。")
-        if mode == "existing" and state["package_sha256"] is None:
+        if ((mode == "existing" and state["package_sha256"] is None)
+                or (replacing and not workspace.package.is_file())):
             raise BlockoutError("MAP_NOT_FOUND", "目标关卡不存在。")
+        if replacing and not state["documents"]:
+            raise BlockoutError("INVALID_TARGET", "覆盖模式用于有 Paper Layout 构建记录的关卡。")
         review = self.review(layout)
         if not review["passed"]:
             raise BlockoutError("REVIEW_FAILED", "布局需通过纸面审查才可施工。")
@@ -81,6 +103,11 @@ class Builder:
         previous = compiled(document, revision, head["content"]) if head else None
         if head and digest(previous) != record["plan_sha256"]:
             raise BlockoutError("STALE_STATE", "布局几何源与关卡索引不一致。")
+        if replacing and head is None:
+            history = sorted(directory.glob("revision_[0-9][0-9][0-9].json"))
+            if history:
+                head = read_path(history[-1])
+                revision = head["revision"]
         if revision >= 999:
             raise BlockoutError("BUDGET_EXCEEDED", "当前布局已达到修订上限。")
         rebase = pending["batch"].get("reconcile") if pending else None
@@ -89,8 +116,13 @@ class Builder:
         proposed_heightfield = layout.get("heightfield")
         previous_heightfield = (previous or {}).get("heightfield", {})
         layered = "heightmap_r16" in previous_heightfield
-        if not pending and current_hash != state["package_sha256"]:
+        if replacing:
+            rebase = rebase or {"base_sha256": current_hash, "replace": True}
+            previous = None
+        elif not pending and current_hash != state["package_sha256"]:
             if not (custom and mode == "existing" and previous and current_hash):
+                if mode == "existing" and current_hash and state["documents"] and previous is None:
+                    raise BlockoutError("LAYOUT_MISMATCH", "当前草案与目标关卡的施工记录不同。需要整关替换时，请选择「覆盖已有 Level」。")
                 workspace.assert_current(state)
             inspection = self.editor.run(
                 "inspect_paper_changes", map=package, plan=previous, base_sha256=current_hash,
@@ -103,8 +135,8 @@ class Builder:
             terrain_edits = inspection.get("terrain_edits")
         elif not pending and layered and current_hash and proposed_heightfield != previous_heightfield:
             terrain_edits = workspace.inspect_heightfield(state, previous, proposed_heightfield, current_hash)
-        observed = rebase["inspection"]["overrides"] if rebase else {}
-        overrides = merge_overrides(head.get("manual_edits", {}) if head else {}, observed)
+        observed = rebase["inspection"]["overrides"] if rebase and not replacing else {}
+        overrides = {} if replacing else merge_overrides(head.get("manual_edits", {}) if head else {}, observed)
         if observed:
             actual_source = apply_overrides(head["content"], observed)
             previous = compiled(document, revision, actual_source)
@@ -113,9 +145,11 @@ class Builder:
             content = extract_cluster_sources(content, head["content"], overrides)
         performance = None
         profile = self.build_profile(layout)
-        if profile == "clustered" or (profile == "auto" and len(plan["objects"]) >= 500):
-            clustered_content, clustered_plan, estimate = cluster(layout, content, revision+1, overrides)
-            if estimate["actor_reduction"]:
+        box_batches = profile == "clustered" or (profile == "auto" and len(plan["objects"]) >= 500)
+        if box_batches or (profile != "individual" and layout.get("ue_actor_groups")):
+            clustered_content, clustered_plan, estimate = cluster(layout, content, revision+1, overrides,
+                                                                  combine_boxes=box_batches)
+            if estimate["actor_reduction"] or estimate.get("actor_groups"):
                 content, plan, performance = clustered_content, clustered_plan, estimate
                 performance["source_actors"] = review["object_count"]
         if overrides:
@@ -124,12 +158,16 @@ class Builder:
             if performance:
                 performance["ue_actors"] = len(plan["objects"])
                 performance["actor_reduction"] = performance["source_actors"] - len(plan["objects"])
-        workspace.check_heightfield(plan, state)
+        if not replacing:
+            workspace.check_heightfield(plan, state)
         changes = change_summary(previous, plan)
         preview = {"map": package, "mode": mode, "revision": revision+1, "layout_sha256": digest(layout),
                    "base_sha256": rebase["base_sha256"] if rebase else state["package_sha256"], "score": review["score"],
                    "changes": {key: len(value) for key, value in changes.items()}}
-        if rebase:
+        if replacing:
+            preview["replacement"] = {"previous_layouts": sorted(n.removeprefix("geo_paper_") for n in state["documents"]),
+                                      "backup_directory": str(workspace.index.parent / "replacement_backups")}
+        elif rebase:
             preview["manual_edits"] = {
                 "moved": sum(row is not None for row in observed.values()),
                 "deleted": sum(row is None for row in observed.values()),
@@ -173,7 +211,10 @@ class Builder:
             batch = {"layout_sha256": preview["layout_sha256"], "approval": confirmation}
             if rebase:
                 batch["reconcile"] = rebase
-                result["manual_edits"] = preview["manual_edits"]
+                if mode == "replace":
+                    result["replacement"] = preview["replacement"]
+                else:
+                    result["manual_edits"] = preview["manual_edits"]
             if "terrain_edits" in preview:
                 batch["terrain_edits"] = result["terrain_edits"] = preview["terrain_edits"]
             sources = (head["source_revisions"][:head["cursor"]+1] if head else [0]) + [revision]
