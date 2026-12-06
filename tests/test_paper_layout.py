@@ -343,6 +343,7 @@ class PaperLayoutTest(unittest.TestCase):
         prompts = []
 
         def fake_cli(args, **kwargs):
+            self.assertIsNone(kwargs.get("timeout"))
             prompts.append(kwargs["input"])
             output = Path(args[args.index("--output-last-message") + 1])
             output.write_text(json.dumps(next(drafts)), encoding="utf-8")
@@ -384,12 +385,14 @@ class PaperLayoutTest(unittest.TestCase):
         self.assertIn("AI 设计与审查方法", prompts[0])
         self.assertEqual(result["review"]["design_review"]["status"], "passed")
 
-    def test_author_reports_cli_timeout_as_a_job_error(self):
+    def test_author_reports_cli_failure_without_retrying(self):
         with (patch("alct_layout.author.shutil.which", return_value="codex"),
-              patch("alct_layout.author.subprocess.run", side_effect=subprocess.TimeoutExpired([], 240)) as run):
+              patch("alct_layout.author.subprocess.run",
+                    return_value=subprocess.CompletedProcess([], 1, "", "CLI failed")) as run):
             with self.assertRaises(BlockoutError) as caught:
                 author("Sample brief", None, self.layout["metrics"])
-        self.assertEqual(caught.exception.details["code"], "AI_TIMEOUT")
+        self.assertEqual(caught.exception.details["code"], "AI_UNAVAILABLE")
+        self.assertIn("CLI failed", caught.exception.details["message"])
         run.assert_called_once()
 
     def test_author_and_audit_get_scene_guidance_without_any_catalog(self):

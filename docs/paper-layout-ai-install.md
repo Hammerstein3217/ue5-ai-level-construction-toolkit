@@ -131,7 +131,7 @@ $Review | Select-Object passed, score
 | 无法运行 `python -m alct_layout` | 在解压后包含 `alct_layout/` 的目录启动，并核对 Python 版本 |
 | 端口占用 | 选一个可用的 `--port`，用工具打印的地址打开浏览器 |
 | 找不到 Codex 或无法完成设计自查 | 检查 CLI 版本、本机登录状态和 `ALCT_CODEX` 路径。生成任务出错时保留草案与反馈 |
-| `AI_TIMEOUT` | 单次 Codex 调用超过 240 秒。大型草案若只需改动一处，可使用该对象支持的局部编辑入口 |
+| 大型草案生成或复审耗时较长 | 工作台会等待 Codex CLI 退出。可通过 `GET /api/job/{job}` 查看当前阶段和最终结果 |
 | `STALE_APPROVAL` 或目标被编辑器占用 | 保存目标关卡、切换到另一个关卡，然后重新预览和确认 |
 | UE 构建失败 | 查看弹窗内停止阶段及 UE 日志路径。按日志核对项目、引擎路径、插件与目标 Level 类型后重试 |
 

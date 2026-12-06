@@ -159,12 +159,9 @@ def attachment(data, folder):
 
 def ask_codex(args, folder, output, prompt):
     output.unlink(missing_ok=True)
-    try:
-        process = subprocess.run(args + ["-"], cwd=folder, input=prompt, text=True, encoding="utf-8",
-                                 errors="replace", timeout=240, capture_output=True,
-                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except subprocess.TimeoutExpired as error:
-        raise BlockoutError("AI_TIMEOUT", f"Codex CLI 未在 {error.timeout} 秒内返回。") from error
+    process = subprocess.run(args + ["-"], cwd=folder, input=prompt, text=True, encoding="utf-8",
+                             errors="replace", capture_output=True,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if process.returncode or not output.is_file():
         tail = next((s.strip() for s in reversed(process.stderr.splitlines()) if s.strip()), "")
         raise BlockoutError("AI_UNAVAILABLE", "Codex 处理失败。 " + tail[:220])
@@ -277,7 +274,7 @@ def author(brief, reference, metrics, current=None, progress=lambda message: Non
                 progress(f"第 {attempt} 轮 · 校验几何、通行和项目尺度")
                 measured = check(draft, metrics, profile)
             except (BlockoutError, ValueError, TypeError, KeyError) as error:
-                if isinstance(error, BlockoutError) and error.details["code"] in {"AI_UNAVAILABLE", "AI_TIMEOUT"}:
+                if isinstance(error, BlockoutError) and error.details["code"] == "AI_UNAVAILABLE":
                     raise
                 feedback = [{"message": "请修正 JSON 或 ALCT 几何格式。", "detail": str(error)}]
                 if isinstance(error, BlockoutError) and "object_id" in error.details:
