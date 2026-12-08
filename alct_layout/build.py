@@ -93,9 +93,6 @@ class Builder:
             raise BlockoutError("MAP_NOT_FOUND", "目标关卡不存在。")
         if replacing and not state["documents"]:
             raise BlockoutError("INVALID_TARGET", "覆盖模式用于有 Paper Layout 构建记录的关卡。")
-        review = self.review(layout)
-        if not review["passed"]:
-            raise BlockoutError("REVIEW_FAILED", "布局需通过纸面审查才可施工。")
         record = state["documents"].get("geo_" + document)
         revision = record["revision"] if record else 0
         directory = workspace.index.parent / document
@@ -141,6 +138,7 @@ class Builder:
             actual_source = apply_overrides(head["content"], observed)
             previous = compiled(document, revision, actual_source)
         content, plan = compile_layout(layout, revision+1)
+        source_count = len(content["objects"])
         if overrides:
             content = extract_cluster_sources(content, head["content"], overrides)
         performance = None
@@ -151,7 +149,7 @@ class Builder:
                                                                   combine_boxes=box_batches)
             if estimate["actor_reduction"] or estimate.get("actor_groups"):
                 content, plan, performance = clustered_content, clustered_plan, estimate
-                performance["source_actors"] = review["object_count"]
+                performance["source_actors"] = source_count
         if overrides:
             content = apply_overrides(content, overrides, previous=head["content"])
             plan = compiled(document, revision+1, content)
@@ -161,6 +159,12 @@ class Builder:
         if not replacing:
             workspace.check_heightfield(plan, state)
         changes = change_summary(previous, plan)
+        # Compilation and target-state checks above determine buildability. An optional
+        # review (including a damaged on-disk audit) must not prevent a valid build.
+        try:
+            review = self.review(layout)
+        except (BlockoutError, ValueError, TypeError, KeyError, OSError):
+            review = {"score": None}
         preview = {"map": package, "mode": mode, "revision": revision+1, "layout_sha256": digest(layout),
                    "base_sha256": rebase["base_sha256"] if rebase else state["package_sha256"], "score": review["score"],
                    "changes": {key: len(value) for key, value in changes.items()}}
@@ -184,7 +188,7 @@ class Builder:
         if performance:
             preview["performance"] = performance
             preview["optimized_plan_sha256"] = digest(plan)
-        preview["approval"] = digest(preview)
+        preview["approval"] = digest({k:v for k,v in preview.items() if k not in {"score","design_review_sha256"}})
         preview["write_batches"] = [len(batch) for batch in object_write_batches(plan, changes)]
         return preview, (workspace, state, document, directory, head, content, previous, plan, rebase, overrides)
 

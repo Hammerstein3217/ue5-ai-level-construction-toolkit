@@ -455,8 +455,8 @@ def check_world(world, plan, terrain=None, workspace=False, package=None, record
     return result
 
 
-def load_level(editor, package):
-    path = editor.level_file(package)
+def load_level(editor, package, *, inspect_only=False):
+    path = editor.saved_level_file(package) if inspect_only else editor.level_file(package)
     require(path.is_file(), "MAP_NOT_FOUND", package)
     world = u.EditorLoadingAndSavingUtils.load_map(str(path))
     require(world and world.get_path_name().split(".")[0].lower() == package.lower(), "LOAD_FAILED", package)
@@ -803,6 +803,9 @@ def dispatch(job):
     editor = Editor(job["project"], None)
     require(Path(u.Paths.get_project_file_path()).resolve() == editor.project, "WRONG_PROJECT", str(editor.project))
     action = job["action"]
+    if action == "library_mesh":
+        from library_mesh import read_static_mesh
+        return read_static_mesh(job["path"])
     if action == "photo_bake":
         from photo_asset import bake_photo_asset
 
@@ -819,7 +822,7 @@ def dispatch(job):
             check_workspace(world, members, bool(custom_package))
         return check_world(world, plan, terrain, members is not None, custom_package)
     if action == "inspect":
-        return inspect_world(load_level(editor, job["map"]), job)
+        return inspect_world(load_level(editor, job["map"], inspect_only=True), job)
     if action == "read_landscape_heightmap":
         from heightfield import read_heightmap
 

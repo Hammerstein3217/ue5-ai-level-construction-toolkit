@@ -22,13 +22,14 @@ from .design import AGLS
 from .graybox import layout_terrain, read_level_terrain
 from .model import compile_layout
 from .scene import scene
+from .library import AssetLibrary
 from .task_profiles import DEFAULT_TASK_PROFILE, get_task_profile, task_profile_options
 
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "alct_layout" / "ui"
-ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
-          "/app.js": ("app.js", "text/javascript"), "/viewport.js": ("viewport.js", "text/javascript")}
+ASSETS = {"/assets": ("assets.html","text/html"), "/assets.js": ("assets.js","text/javascript"), "/assets.css": ("assets.css","text/css"), "/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
+          "/transform.js": ("transform.js", "text/javascript"), "/app.js": ("app.js", "text/javascript"), "/viewport.js": ("viewport.js", "text/javascript")}
 AGLS_PAWN = "/Game/AdvancedLocomotionV4/Blueprints/CharacterLogic/ALS_AnimMan_CharacterBP"
 BUILD_STAGES = {
     "prepare": (1, "正在核对已确认的布局与目标 Level"),
@@ -62,6 +63,7 @@ class Workbench(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), Handler)
         self.editor = editor
         self.demo = read_path(ROOT / "examples/paper_layout.json")
+        self.library = AssetLibrary(editor, self.demo)
         self.metrics = project_metrics(editor)
         self.profile = AGLS if self.metrics and (editor.project.parent / "AGLS_关卡Layout标准尺寸.md").is_file() else None
         self.builder = Builder(editor, self.metrics, self.profile)
@@ -127,13 +129,22 @@ class Handler(BaseHTTPRequestHandler):
         if path in ASSETS:
             name, mime = ASSETS[path]
             self.send(200, (UI / name).read_bytes(), mime)
+        elif path.startswith("/api/library/card/"):
+            if self.headers.get("Sec-Fetch-Site") not in {"same-origin", "none"} and self.headers.get("X-ALCT-Key") != self.server.key:
+                self.send(403, {"error":"请从本地资产库打开。"})
+                return
+            try:
+                self.send(200,self.server.library.card(path.removeprefix("/api/library/card/")),"image/png")
+            except (BlockoutError, OSError):
+                self.send(404, {"error":"找不到资产缩略图。"})
         elif path == "/api/workbench":
             from alct.detail_kits import catalogue
 
             with self.server.job_lock:
                 jobs = sum(job["status"] == "running" for job in self.server.jobs.values())
             self.send(200, {"active_jobs": jobs, "graybox": True, "manual_reconcile": True, "quality_checks": True,
-                            "wall_junctions": True,
+                            "wall_junctions": True, "desktop_instance": {"project": str(self.server.editor.project),
+                                "source": str(ROOT), "editor": str(self.server.editor.executable)},
                             **task_profile_options(),
                             "detail_kits": catalogue(), "heightmap": {"format": "r16", "height_step_cm": 1,
                                 "max_vertices_per_axis": GRID_SIZES[-1] + 1,
@@ -190,10 +201,35 @@ class Handler(BaseHTTPRequestHandler):
 
     def action(self, path, data):
         builder = self.server.builder
+        library = self.server.library
+        if path == "/api/library/window":
+            import subprocess
+            exe = self.server.editor.saved / "Desktop" / "ALCTAssets.exe"
+            if not exe.is_file():
+                raise BlockoutError("MISSING_ASSET_WINDOW","请运行工作台安装脚本，以安装独立资产库窗口。")
+            subprocess.Popen([str(exe)],cwd=exe.parent)
+            return {"opened":True}
+        if path == "/api/library/list":
+            return {"assets": library.catalogue()}
+        if path == "/api/library/project":
+            return self.server.enqueue(lambda progress: library.project_mesh(data["path"]), message="正在读取 UE 静态网格")
+        if path == "/api/library/publish":
+            return library.generated(data["asset"])
+        if path == "/api/library/place-instance":
+            return library.place_instance(data["asset"], data["region"], data["position"], data.get("known_meshes", []))
+        if path == "/api/library/place":
+            return library.place(data["layout"], data["asset"], data["region"], data["position"])
+        if path == "/api/levels":
+            from .level_io import list_levels
+            return {"levels": list_levels(self.server.editor)}
+        if path == "/api/levels/read":
+            from .level_io import read_level
+            return self.server.enqueue(lambda progress: read_level(self.server.editor, data["map"], data.get("document")),
+                                       message="正在读取所选关卡")
         if path == "/api/review":
             return builder.review(data["layout"])
         if path == "/api/scene":
-            return scene(data["layout"])
+            return scene(data["layout"], library)
         if path == "/api/detail-kits":
             from alct.detail_kits import expand_detail_kits
 

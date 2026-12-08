@@ -46,7 +46,7 @@ class Wall:
             and part["shape"]["kind"] == "box"
             and fields(part["shape"], {"kind", "size_cm"})
             and vector(size, 3, 1, 100000)
-            and not (part.get("pitch_deg") or part.get("roll_deg")),
+            and not any(row.get(axis) for row in (part, owner) for axis in ("pitch_deg", "roll_deg")),
             "收口需要引用竖直的实体箱形墙段。",
             ref,
         )

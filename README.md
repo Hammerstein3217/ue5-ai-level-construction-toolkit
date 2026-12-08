@@ -4,7 +4,7 @@
 
 | 工具 | 能做什么 |
 | --- | --- |
-| **Paper Layout 工作台** | 从文字、参考图、PDF 或布局 JSON 开始，检视固定 45° 白盒、区域、路线、尺寸、组件和估时。按项目角色尺寸审查净空、坡度、承托与通行连接。 |
+| **Paper Layout 工作台** | 从文字、参考图、PDF 或布局 JSON 开始，在透视视口检查白盒、区域、路线、尺寸和组件，并按工程角色尺度审查净空、坡度和通行连接。 |
 | **城市街区规划** | 在城市街区配置下，先审查道路层级、建筑入口、地块、步行和车行动线，再按可追溯的规划记录生成或修改布局。可在构建时按主路、支路等分组合并静态几何，草案仍可按源构件编辑。 |
 | **Geometry 2.0** | 通过批次操作创建参数形体、拉伸、放样和显式网格。支持定义与实例复用、局部变换、形状与拓扑编辑、组合、查询、版本记录和撤销重做。 |
 | **Landscape** | 导入 16 位 R16 高度图，或从已保存的 UE Level 读取 ALCT 托管地形。生成层与手工雕刻层分别保存，可还原到另一关卡。 |
@@ -14,7 +14,7 @@ AI 从当前输入判断物体结构与拆分粒度，并记录部位与 Geometr
 
 ## 开始使用
 
-从 [v0.7.0 发布页](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.7.0) 下载源码与规则包，或克隆默认分支。地形扩展沿用 [v0.6.0 的 ALCTEditor 插件](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0)，其 Win64 二进制对应 UE 5.8.4。
+从 [v0.8.0 发布页](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.8.0) 下载源码与规则包，或克隆默认分支。桌面工作台、资产库和编辑操作的变化见[中文更新日志](CHANGELOG.md)。地形扩展沿用 [v0.6.0 的 ALCTEditor 插件](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0)，其 Win64 二进制对应 UE 5.8.4。
 
 已验证的环境为 Windows、Python 3.11 和 UE 5.8.4。一般白盒构建使用 UE 的 Python Script Plugin 与 Geometry Scripting，原生地形读写还需要与引擎构建匹配的 ALCTEditor 插件。AI 生成、修改和审查需要已登录的 Codex CLI。PDF 参考输入需要 `pdftoppm`。打开示例、导入布局 JSON、纸面测量和确认构建可在本地使用。
 
@@ -27,6 +27,28 @@ $Python = "$UE/Engine/Binaries/ThirdParty/Python3/Win64/python.exe"
 $Editor = "$UE/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 
 & $Python -m alct_layout --project $Project --editor $Editor --port 8765
+```
+
+### 桌面启动与打开关卡
+
+在 Windows 上执行一次以下命令，之后双击桌面的 **ALCT Paper Layout** 即可。安装器为此工程编译 **ALCTStudio.exe**，生成 CLI 入口，并配置 UE 和 Python 路径。应用使用系统 WebView2 Runtime 承载 WebGL 视口，自动启动或复用本地 ALCT 后端。默认端口为 8768。首次编译需要 .NET Framework 4.x 编译器和 WebView2 SDK，安装器会下载并校验所需 SDK。
+
+```powershell
+.\Install-WorkbenchShortcut.ps1 -Project $Project -Editor $Editor
+```
+
+选择 **打开 UE 关卡** 可以搜索当前工程 Content 中已保存的地图。选择构建记录可以恢复可编辑 Paper Layout，选择 **当前关卡 · Actor 快照** 可以通过 UE 读取磁盘版本，检查已加载 Actor 的类别、变换、边界及网格引用并导出 JSON。快照的范围限于已加载 Actor，不包含蓝图执行图。**导入 JSON** 可以重新打开布局或 Actor 快照。
+
+在地图上点 **框选** 并拖动，松手会把布局 ID、源版本指纹、参考平面上的四角坐标、命中构件的 ID 和世界位置复制为纯文本，可直接粘贴到 CLI。空地也可框选。斜俯视会选中投影范围内前后重叠的构件，可用建筑、楼层筛选缩小范围。**复制定位** 可再次复制上次选区。
+
+**按住右键** 原地转头，同时按 **W/S** 沿视线前进、后退，按 **A/D** 左右平移。松开右键停止飞行。**Alt + 中键拖动** 环绕，**中键拖动** 平移，**滚轮** 缩放，视口有焦点时按 **Z** 聚焦当前框选或所选构件。楼层平面使用正交投影。透视视角下，框选四角沿各自的射线投影到楼层参考面。选框横跨地平线时，定位文本标明采用穿过观察中心的视图平面。
+
+从工程根目录运行以下命令，Codex 和其他 CLI 都可通过相同入口发布。应用正在显示的草案经现有保存 API 写入后也会自动刷新。窗口有未保存编辑时，可以先导出本地编辑，再点 **载入外部更新**。状态命令返回实际显示的草案、视口布局指纹和实例数。
+
+```powershell
+.\Saved\ALCT\Desktop\alct-cli.cmd publish .\edited-layout.json
+.\Saved\ALCT\Desktop\alct-cli.cmd show <draft_id>
+.\Saved\ALCT\Desktop\alct-cli.cmd status
 ```
 
 ### 从布局到 UE

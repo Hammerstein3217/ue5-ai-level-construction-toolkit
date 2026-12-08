@@ -1,6 +1,10 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
+if (window.chrome?.webview) {
+  document.documentElement.classList.add("studio");
+  $("cli-state").hidden=false;
+}
 const element = (tag, text, className) => {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -12,7 +16,7 @@ const svg = (tag, attrs) => {
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
   return node;
 };
-const defaultView = () => ({zoom: 1, pan: [0, 0]});
+const defaultView = () => ({zoom:1,pivot:null,yaw:-Math.PI/4,pitch:Math.PI/4});
 const denseRoutes = layout => layout.connections.length >= 40;
 const state = {
   layout: null, review: null, choice: {}, view: defaultView(),
@@ -78,6 +82,7 @@ function refreshActions() {
     $(id).disabled = state.busy;
   }
   $("open-draft").disabled = state.busy || !state.key;
+  $("open-level").disabled = state.busy || !state.key;
   $("task-profile").disabled = state.busy || !state.defaultTaskProfile;
   $("author").disabled = $("task-profile").disabled;
   $("load-draft").disabled = state.busy || !$("draft-select").value;
@@ -89,7 +94,7 @@ function refreshActions() {
   $("terrain-import").disabled = state.busy;
   $("terrain-read-level").disabled = state.busy;
   $("terrain-export-composed").disabled = state.busy || !state.layout?.heightfield;
-  $("open-build").disabled = state.busy || !state.review?.passed;
+  $("open-build").disabled = state.busy || !state.layout;
   $("build").disabled = state.busy || !state.approval || !$("target-confirm").checked;
   for (const id of ["target-mode", "target", "target-confirm"]) $(id).disabled = state.busy;
   $("build-close").disabled = state.building;
@@ -183,6 +188,71 @@ $("terrain-import").onclick = () => run(async () => {
   status(`已导入 ${result.grid.quads.map(n => n + 1).join(" × ")} 高度图 · 间距 ${result.grid.cell_cm} cm`);
 });
 
+const assetMime = "application/x-alct-library-id";
+$("open-assets").onclick=async ()=>{
+  if (window.chrome?.webview) {
+    try {await request("/api/library/window",{});} catch(error) {status(error.message,true);}
+  } else {
+    const shelf=window.open("/assets","alct-asset-library","popup,width=470,height=790,resizable=yes");
+    if (shelf) shelf.focus(); else status("浏览器阻止了资产库窗口，请允许本地工作台打开弹窗。",true);
+  }
+};
+
+$("asset-add").onclick = ()=>{
+  $("asset-result").textContent="";
+  $("asset-dialog").showModal();
+};
+$("asset-register").onclick = ()=>run(async ()=>{
+  const result=$("asset-result");
+  result.textContent="正在读取 UE 静态网格…";
+  try {
+    await job("/api/library/project",{path:$("asset-path").value.trim()});
+    $("asset-dialog").close();
+    status("工程网格已加入，可从资产库拖入场景。");
+  } catch(error) {result.textContent=error.message; throw error;}
+});
+const dropZone = $("map").closest(".map-frame");
+dropZone.addEventListener("dragover",event=>{
+  if (state.layout && !state.busy && (event.dataTransfer.types.includes(assetMime) || event.dataTransfer.types.includes("text/plain"))) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect="copy";
+  }
+});
+dropZone.addEventListener("drop",event=>{
+  const asset=event.dataTransfer.getData(assetMime) || /^ALCT-ASSET:([a-z][a-z0-9_]{0,23})$/.exec(event.dataTransfer.getData("text/plain"))?.[1];
+  if (!asset) return;
+  event.preventDefault();
+  const point=canvasPoint(event);
+  run(async ()=>{
+    const hit=state.viewport.surface(point,true);
+    if (!hit) throw new Error("请将资产拖到当前可见的地面或构件表面。");
+    let region=hit.part.region;
+    if (hit.part.role==="terrain") {
+      const [x,y,z]=hit.position;
+      const candidates=state.layout.regions.filter(r=>x>=r.bounds_cm[0] && y>=r.bounds_cm[1] &&
+        x<=r.bounds_cm[2] && y<=r.bounds_cm[3]);
+      region=candidates.sort((a,b)=>Math.abs(a.floor_z_cm-z)-Math.abs(b.floor_z_cm-z))[0]?.id || state.choice.region || region;
+    }
+    const position=hit.position.map(v=>Number(v.toFixed(2)));
+    const previous=state.layout;
+    const {structure,scene}=await request("/api/library/place-instance",{
+      asset,region,position,known_meshes:[...state.viewport.meshes.keys()]
+    });
+    const id=structure.id;
+    const next={...previous,structures:[...previous.structures,structure],
+      ue_actor_groups:[...(previous.ue_actor_groups || []),{id,structures:[id]}]};
+    if (previous.building_access) next.building_access=previous.building_access.map(building=>({...building,
+      levels:building.levels.map(level=>level.regions.includes(region) ?
+        {...level,structures:[...level.structures,id]} : level)}));
+    state.viewport.appendScene(scene);
+    lastInstanceEdit=null;
+    commitInstanceEdit(next);
+    appendStructureRow(regionRows.get(region).parentElement,structure);
+    choose(region,id);
+    status("资产已放置。可调整变换后保存草案。");
+  });
+});
+
 function invalidateApproval() {
   state.approval = null;
   $("target-confirm").checked = false;
@@ -197,15 +267,30 @@ async function showLayout(layout, review = null, keepView = false) {
     review || request("/api/review", {layout}),
     request("/api/scene", {layout}),
   ]);
+  clearTimeout(editReviewTimer);
+  state.reviewPending = false;
+  state.reviewError = null;
   state.viewport.setScene(scene);
+  state.levelOrigin = null;
+  clearBox();
   if (state.layout?.id !== layout.id) {
     $("route-overlay").checked = !denseRoutes(layout);
   }
   if (!keepView || state.layout?.task_profile !== layout.task_profile) {
     $("task-profile").value = layout.task_profile ?? state.defaultTaskProfile;
   }
+  lastInstanceEdit = null;
   state.layout = layout;
   state.review = result;
+  if (keepView) {
+    const activeBuilding=layout.building_access?.find(b=>b.id===state.buildingFocus);
+    if (!activeBuilding) state.buildingFocus=null;
+    if (!activeBuilding?.levels[state.levelFocus]) {state.levelFocus=null;state.plan=false;}
+    const chosen=layout.structures.find(s=>s.id===state.choice.structure);
+    if (chosen) state.choice.region=chosen.region;
+    if (!layout.regions.some(r=>r.id===state.choice.region)) state.choice={region:layout.regions[0].id};
+    if (!layout.routes.some(r=>r.id===state.route)) state.route=null;
+  }
   if (!keepView) {
     state.view = defaultView();
     const first = layout.structures.find(s => s.role === "landmark") || layout.structures[0];
@@ -218,6 +303,57 @@ async function showLayout(layout, review = null, keepView = false) {
   renderBuildingFocus();
   invalidateApproval();
   render();
+  publishDisplayed(result.source_sha256);
+}
+
+function publishDisplayed(hash) {
+  window.chrome?.webview?.postMessage({kind:"displayed",draft:state.layout.id,title:state.layout.title,
+    layout_sha256:hash,instances:state.viewport.instances.length,renderer:$("map").dataset.renderer});
+}
+
+let editReviewTimer, reviewingEdit=false;
+function refreshReviewTab() {
+  $("review-tab").textContent=state.reviewPending ? (state.reviewError ? "审查失败" : "审查中…") : "审查 "+state.review.score+" 分";
+  if (state.tab==="review") renderReview();
+}
+
+async function reviewEditedLayout() {
+  if (reviewingEdit || !state.reviewPending) return;
+  const snapshot=state.layout;
+  reviewingEdit=true;
+  try {
+    const review=await request("/api/review",{layout:snapshot});
+    if (snapshot!==state.layout) return;
+    state.review=review;
+    state.reviewPending=false;
+    publishDisplayed(review.source_sha256);
+  } catch (error) {
+    if (snapshot!==state.layout) return;
+    state.reviewError=error.message;
+    status("布局审查失败 · "+error.message,true);
+  } finally {
+    reviewingEdit=false;
+    if (snapshot===state.layout) {
+      refreshReviewTab();
+      refreshActions();
+    } else if (state.reviewPending) {
+      clearTimeout(editReviewTimer);
+      editReviewTimer=setTimeout(reviewEditedLayout,150);
+    }
+  }
+}
+
+function commitInstanceEdit(next) {
+  state.layout=next;
+  state.levelOrigin=null;
+  state.reviewPending=true;
+  state.reviewError=null;
+  clearBox();
+  invalidateApproval();
+  refreshReviewTab();
+  publishDisplayed(null);
+  clearTimeout(editReviewTimer);
+  editReviewTimer=setTimeout(reviewEditedLayout,150);
 }
 
 function button(text, fn, className = "") {
@@ -228,16 +364,22 @@ function button(text, fn, className = "") {
 }
 
 function choose(region, structure = null, component = null) {
+  state.issueMarker=null;
   state.choice = {region, structure, component};
   state.tab = "inspect";
-  render();
+  updatePanelVisibility();
+  for (const row of $("regions").querySelectorAll(".selected")) row.classList.remove("selected");
+  regionRows.get(region)?.classList.add("selected");
+  structureRows.get(structure)?.classList.add("selected");
+  renderInspect();
+  scheduleMap();
 }
 
 function renderBuildingFocus() {
   const rows = state.layout?.building_access || [];
   const building = rows.find(row=>row.id === state.buildingFocus);
   const list = $("building-focus"), floors = $("level-focus");
-  list.replaceChildren(new Option("整张 R03 · 可进入建筑", ""), ...rows.map(row=>new Option(row.label,row.id)));
+  list.replaceChildren(new Option("全图", ""), ...rows.map(row=>new Option(row.label,row.id)));
   list.hidden = !rows.length;
   list.value = building?.id || "";
   floors.replaceChildren(new Option("整栋剖视", ""), ...(building?.levels || []).map((level,i)=>new Option(level.label, String(i))));
@@ -245,6 +387,7 @@ function renderBuildingFocus() {
   floors.value = state.levelFocus ?? "";
 }
 $("building-focus").onchange = () => {
+  clearBox();
   state.buildingFocus = $("building-focus").value;
   state.levelFocus = null;
   state.plan = false;
@@ -256,6 +399,7 @@ $("building-focus").onchange = () => {
   render();
 };
 $("level-focus").onchange = () => {
+  clearBox();
   state.levelFocus = $("level-focus").value || null;
   $("floor-plan").hidden = state.levelFocus === null;
   state.view = defaultView();
@@ -266,7 +410,7 @@ $("level-focus").onchange = () => {
 
 $("floor-plan").onclick = () => {
   state.plan = !state.plan;
-  $("floor-plan").textContent = state.plan ? "斜俯视" : "楼层平面";
+  $("floor-plan").textContent = state.plan ? "返回透视" : "楼层平面";
   state.view = defaultView();
   renderMap();
 };
@@ -280,6 +424,8 @@ function renderMap() {
   const building = (state.layout.building_access || []).find(row=>row.id === state.buildingFocus);
   const levels = building ? (state.levelFocus === null ? building.levels : [building.levels[Number(state.levelFocus)]]) : null;
   const visibleStructures = levels && new Set(levels.flatMap(level=>level.structures));
+  if (typeof assetGesture!=="undefined" && assetGesture?.duplicate &&
+      visibleStructures?.has(assetGesture.original.id)) visibleStructures.add(assetGesture.pose.id);
   const visibleRegions = levels && new Set(levels.flatMap(level=>level.regions));
   const entries = new Map((state.layout.building_access || []).map((b,i)=>{
     const link=state.layout.connections.find(link=>link.id === b.entry);
@@ -293,16 +439,18 @@ function renderMap() {
     }
   }
   $("floor-plan").hidden = !building || state.levelFocus === null;
+  $("floor-plan").textContent = state.plan ? "返回透视" : "楼层平面";
   document.querySelector(".view-caption").textContent = state.plan && visibleRegions && state.levelFocus!==null
-    ? "楼层平面 · 正交俯视" : "45° 斜俯视 · 固定视角";
+    ? "楼层平面 · 右键拖动平移" : "按住右键 · WASD 移动 · Q 降 E 升 · 滚轮调速 "+Number(flySpeed.toFixed(2))+"×";
   const camera = state.viewport.render(state.layout, v, {
-    shell: !building && $("shell").checked,
-    visibleStructures,
+    shell: $("shell").checked,
+    visibleStructures,focusKey:building ? building.id+"/"+state.levelFocus : "all",
     plan: Boolean(building && state.levelFocus !== null && state.plan),
     color(part) {
+      if (state.box?.aliases.has(part.alias)) return rgb("#88f6bd");
       const selected = part.structure === state.choice.structure &&
         (!state.choice.component || part.component === state.choice.component);
-      if (part.color_hex) return selected ? blend(rgb(part.color_hex), rgb("#f8dea0"), .24) : rgb(part.color_hex);
+      if (part.color_hex) return blend(rgb(part.color_hex),rgb(selected ? "#f8dea0" : "#faf7ec"),selected ? .48 : .22);
       if (selected) return rgb("#f8dea0");
       if (part.proxy) return rgb("#b28dc6");
       if (part.role === "floor") return blend(rgb("#19282c"),rgb(paletteByRegion.get(part.region)),.36);
@@ -316,23 +464,30 @@ function renderMap() {
   for (const key of document.querySelectorAll("[data-route-key]")) key.hidden = !showRoutes;
   const primary = new Set(state.layout.routes[0].connections.map(id=>id.replace(/^-/,"")));
   const active = state.layout.routes.find(route=>route.id===state.route);
-  const cutRoofs = building || $("shell").checked ? [] : state.viewport.instances.filter(part=>part.role==="roof").map(part=>{
-    const [[x0,y0,z],[x1,y1]]=part.bounds;
-    const points = [[x0,y0,z],[x1,y0,z],[x1,y1,z],[x0,y1,z]].map(point=>
-      camera.project(worldPoint(part,point)).slice(0,2).join(","));
-    return svg("polygon",{points:points.join(" "),class:"section-roof"});
-  });
+  const roofPaths=[];
+  if (!building && !$("shell").checked) {
+    for (const entry of state.viewport.roofs) {
+      if (!inFrustum(entry,state.viewport.planes)) continue;
+      const [a,b,c,d]=[0,4,6,2].map(i=>entry.points[i]);
+      roofPaths.push(overlaySegment(camera,a,b),overlaySegment(camera,b,c),
+                     overlaySegment(camera,c,d),overlaySegment(camera,d,a));
+    }
+  }
+  const roofLines=roofPaths.join("");
+  const cutRoofs=roofLines ? [svg("path",{d:roofLines,class:"section-roof"})] : [];
   const paths = !showRoutes ? [] : [...state.layout.connections].sort((a,b)=>+primary.has(b.id)-+primary.has(a.id)).map(link=>{
     const main=primary.has(link.id);
     if (visibleRegions && !(visibleRegions.has(link.from) && visibleRegions.has(link.to))) return null;
     if (!active && !building && (interiorRegions.has(link.from) || interiorRegions.has(link.to))) return null;
     const selected=!active || active.connections.some(id=>id.replace(/^-/,"")===link.id);
     if (!selected && denseRoutes(state.layout)) return null;
-    const points=link.points_cm.map(p=>{
-      const [x,y]=camera.project(p);
-      return x+","+(y-(main?3:6));
-    });
-    return svg("polyline",{points:points.join(" "),class:main?"route-main":"route-branch",opacity:selected?1:.22});
+    const segments=[];
+    for(let i=1;i<link.points_cm.length;i++) {
+      const segment=overlaySegment(camera,link.points_cm[i-1],link.points_cm[i],main ? -3 : -6);
+      if (segment) segments.push(segment);
+    }
+    if (!segments.length) return null;
+    return svg("path",{d:segments.join(" "),class:main?"route-main":"route-branch",opacity:selected?1:.22});
   });
   const items = state.layout.regions.filter(r=>visibleRegions ? visibleRegions.has(r.id) : !interiorRegions.has(r.id) || entries.has(r.id)).map(r => {
     const entry = !building && entries.get(r.id);
@@ -340,7 +495,10 @@ function renderMap() {
     const [x0,y0,x1,y1] = r.bounds_cm;
     const ramp = r.type==="vertical" && state.viewport.instances.find(p=>p.region===r.id && p.role==="ramp");
     const z = ramp ? worldPoint(ramp,blend(...ramp.bounds,.5))[2] : r.floor_z_cm+14;
-    const [x,y] = camera.project(entry ? [entry.point[0],entry.point[1],entry.point[2]+245] : [(x0+x1)/2,(y0+y1)/2,z]);
+    const anchor=entry ? [entry.point[0],entry.point[1],entry.point[2]+245] : [(x0+x1)/2,(y0+y1)/2,z];
+    if(camera.ahead(anchor)<camera.near) return null;
+    const [x,y] = camera.project(anchor);
+    if (x < -100 || x > camera.width+100 || y < -30 || y > camera.height+30) return null;
     const g = svg("g",{transform:"translate("+x+" "+(y+14)+")",class:"zone-label"+
       (state.choice.region===r.id?" selected":""),tabindex:0,role:"button","aria-label":r.label});
     const width = Math.min(176,12*title.length+18);
@@ -358,21 +516,40 @@ function renderMap() {
     return g;
   });
   const triad = svg("g",{class:"view-axes",transform:"translate("+(camera.width-55)+" "+(camera.height-55)+")"});
-  const axesOrigin = camera.project([0,0,0]), size = camera.cm*22;
   for(const [index,[name,color]] of [["X","#e6947e"],["Y","#a4edc7"],["Z","#92b9e8"]].entries()) {
-    const p=[0,0,0]; p[index]=size;
-    const [x,y] = sub(camera.project(p),axesOrigin);
+    const x=22*camera.right[index], y=-22*camera.up[index];
     if(Math.hypot(x,y)<2) continue;
     triad.append(svg("line",{x1:0,y1:0,x2:x,y2:y,stroke:color}));
     const label=svg("text",{x:x+Math.sign(x)*5,y:y+Math.sign(y)*5,fill:color});
     label.textContent=name; triad.append(label);
   }
-  overlay.replaceChildren(...cutRoofs,...paths.filter(Boolean),...items,triad);
+  overlay.replaceChildren(...cutRoofs,...paths.filter(Boolean),...items.filter(Boolean),triad);
+  if (state.box) {
+    const points = camera.clip(state.box.footprint).map(p=>camera.project(p).slice(0,2).join(",")).join(" ");
+    overlay.append(svg("polygon",{points,fill:"none",stroke:"#87f8ba","stroke-dasharray":"5 4"}));
+  }
+  if (state.issueMarker?.layout===state.layout && camera.ahead(state.issueMarker.point)>camera.near) {
+    const [cx,cy]=camera.project(state.issueMarker.point);
+    overlay.append(svg("circle",{cx,cy,r:11,fill:"none",stroke:"#ff785d","stroke-width":3,"pointer-events":"none"}),
+      svg("circle",{cx,cy,r:2.5,fill:"#ff785d","pointer-events":"none"}));
+  }
+  if (typeof drawAssetHandles==="function") drawAssetHandles(overlay,camera);
   $("zoom").textContent=Math.round(v.zoom*100)+"%";
-  $("scale").textContent=camera.cm.toFixed(1)+" m / 100 px";
+  $("scale").textContent=(camera.plan ? "" : "焦平面 ")+camera.cm.toFixed(1)+" m / 100 px";
+}
+
+const regionRows=new Map(), structureRows=new Map();
+function appendStructureRow(group,structure) {
+  const selected=state.choice.structure===structure.id;
+  const item=button(structure.label,()=>choose(structure.region,structure.id,structure.components[0].id),
+    "structure-row"+(selected ? " selected" : ""));
+  structureRows.set(structure.id,item);
+  group.append(item);
 }
 
 function renderLeft() {
+  regionRows.clear();
+  structureRows.clear();
   const list = $("regions");
   list.replaceChildren();
   state.layout.regions.forEach((region, index) => {
@@ -383,19 +560,175 @@ function renderLeft() {
     swatch.style.background = palette[index % palette.length];
     row.prepend(swatch);
     group.append(row);
+    regionRows.set(region.id,row);
     for (const structure of state.layout.structures.filter(s => s.region === region.id)) {
-      const selected = state.choice.structure === structure.id;
-      group.append(button(structure.label, () => choose(region.id, structure.id, structure.components[0].id),
-        "structure-row" + (selected ? " selected" : "")));
+      appendStructureRow(group,structure);
     }
     list.append(group);
   });
   $("region-count").textContent = state.layout.regions.length + " 个区域";
 }
 
+let lastInstanceEdit = null;
+
+// Rooms and connected structural geometry still use the authoritative scene compiler.
+function localInstance(row) {
+  return row.library_id && ["furniture","landmark","structure"].includes(row.role);
+}
+
+function validInstancePose(pose) {
+  return pose.location_cm.every(n=>Number.isFinite(n) && Math.abs(n)<=90000) &&
+    angleKeys.every(k=>Number.isFinite(pose[k] ?? 0) && Math.abs(pose[k] ?? 0)<=360);
+}
+
+function commitDraggedCopy({layout,original,pose,before}) {
+  if (!validInstancePose(pose)) {
+    state.viewport.setBounds(before);
+    scheduleMap();
+    status("坐标须在 ±90000 cm 内，角度须在 ±360° 内。",true);
+    return;
+  }
+  const next={...layout,structures:[...layout.structures,pose],
+    ue_actor_groups:[...(layout.ue_actor_groups || []),{id:pose.id,structures:[pose.id]}]};
+  if (layout.building_access) next.building_access=layout.building_access.map(building=>({...building,
+    levels:building.levels.map(level=>level.structures.includes(original.id) ?
+      {...level,structures:[...level.structures,pose.id]} : level)}));
+  run(async ()=>{
+    const local=localInstance(pose);
+    try {
+      if (local) {
+        // Match model.component_alias so picking, box selection and UE use the same component IDs.
+        const entries=state.viewport.bounds.slice(before.length);
+        const encoder=new TextEncoder();
+        await Promise.all(entries.map(async ({part})=>{
+          const key=encoder.encode(JSON.stringify([pose.id,part.component]));
+          const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",key));
+          part.alias="p_"+Array.from(digest.subarray(0,10),b=>b.toString(16).padStart(2,"0")).join("");
+        }));
+        commitInstanceEdit(next);
+        renderLeft();
+      } else {
+        await showLayout(next,null,true);
+      }
+    } catch (error) {
+      if (state.layout===layout) {state.viewport.setBounds(before);scheduleMap();}
+      throw error;
+    }
+    lastInstanceEdit={previous:layout,instance:original,bounds:local ? before : null,action:"复制"};
+    choose(pose.region,pose.id);
+    status("已复制并选中 · "+pose.label);
+  });
+}
+
+function applyInstancePose(original,pose) {
+  const next={...state.layout,structures:state.layout.structures.map(s=>s.id===original.id ? pose : s)};
+  if (localInstance(original)) {
+    if (!validInstancePose(pose)) {
+      previewPose(original);
+      scheduleMap();
+      status("坐标须在 ±90000 cm 内，角度须在 ±360° 内。",true);
+      return;
+    }
+    previewPose(pose);
+    lastInstanceEdit=null;
+    commitInstanceEdit(next);
+    renderInspect();
+    scheduleMap();
+    status("已更新实例变换。");
+  } else {
+    run(async ()=>{
+      try {await showLayout(next,null,true);}
+      catch(error) {if (original.library_id) previewPose(original);scheduleMap();throw error;}
+    });
+  }
+}
+
+function removePlacedAsset(id) {
+  const previous=state.layout;
+  const instance=previous?.structures.find(row=>row.id===id && row.library_id);
+  if (!instance || state.busy || drag.start || assetGesture) return;
+  const next={...previous,structures:previous.structures.filter(s=>s.id!==id)};
+  if (next.building_access) next.building_access=next.building_access.map(building=>({...building,
+    levels:building.levels.map(level=>({...level,structures:level.structures.filter(key=>key!==id)}))}));
+  if (next.ue_actor_groups) next.ue_actor_groups=next.ue_actor_groups.map(group=>({...group,
+    structures:group.structures.filter(key=>key!==id)})).filter(group=>group.structures.length);
+  const owned=ref=>typeof ref==="string" && ref.startsWith(id+"/");
+  if (next.quality_checks) next.quality_checks=next.quality_checks.filter(c=>!owned(c.subject) && !owned(c.support));
+  function deleted(bounds) {
+    lastInstanceEdit={previous,instance,bounds,action:"删除"};
+    choose(instance.region);
+    status("已删除场景实例 · "+instance.label);
+  }
+  if (localInstance(instance) && next.structures.length) {
+    const bounds=state.viewport.bounds;
+    state.viewport.setBounds(bounds.filter(entry=>entry.part.structure!==id));
+    commitInstanceEdit(next);
+    structureRows.get(id)?.remove();
+    structureRows.delete(id);
+    deleted(bounds);
+  } else {
+    run(async ()=>{await showLayout(next,null,true);deleted(null);});
+  }
+}
+
+function undoInstanceEdit() {
+  if (!lastInstanceEdit || state.busy || drag.start || assetGesture) return;
+  const {previous,instance,bounds,action}=lastInstanceEdit;
+  function restored() {
+    choose(instance.region,instance.id);
+    status("已撤销"+action+" · "+instance.label);
+  }
+  if (bounds) {
+    state.viewport.setBounds(bounds);
+    lastInstanceEdit=null;
+    commitInstanceEdit(previous);
+    renderLeft();
+    restored();
+  } else {
+    run(async ()=>{await showLayout(previous,null,true);restored();});
+  }
+}
+
+function selectAssetTool(mode) {
+  if (drag.start || assetGesture || assetTool===mode) return;
+  assetTool=mode;
+  redrawAssetHandles();
+  for (const control of $("inspect").querySelectorAll("[aria-keyshortcuts]")) {
+    const active=control.getAttribute("aria-keyshortcuts")===(mode==="move" ? "W" : "E");
+    control.classList.toggle("primary",active);
+    control.setAttribute("aria-pressed",String(active));
+  }
+}
+
+function redrawAssetHandles() {
+  const overlay=$("map-labels");
+  overlay.querySelectorAll(".asset-handle").forEach(handle=>handle.remove());
+  if (state.viewport.camera) drawAssetHandles(overlay,state.viewport.camera);
+
+}
+
+document.addEventListener("keydown",event=>{
+  if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.shiftKey ||
+      event.target.closest?.("input,textarea,select,[contenteditable=true]") || document.querySelector("dialog[open]")) return;
+  if ((event.code==="KeyW" || event.code==="KeyE") && !event.ctrlKey && !event.metaKey &&
+      !drag.start && typeof assetGesture!=="undefined" && !assetGesture && !boxMode() &&
+      state.layout?.structures.some(s=>s.id===state.choice.structure && s.library_id)) {
+    event.preventDefault();
+    selectAssetTool(event.code==="KeyW" ? "move" : "rotate");
+  } else if (event.key==="Delete" && !event.ctrlKey && !event.metaKey && !boxMode() &&
+      state.layout?.structures.some(s=>s.id===state.choice.structure && s.library_id)) {
+    event.preventDefault();
+    removePlacedAsset(state.choice.structure);
+  } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==="z" && lastInstanceEdit) {
+    event.preventDefault();
+    undoInstanceEdit();
+  }
+});
+
 function renderInspect() {
   const panel = $("inspect");
   panel.replaceChildren();
+  if (lastInstanceEdit) panel.append(button("撤销"+lastInstanceEdit.action+" · "+lastInstanceEdit.instance.label,undoInstanceEdit));
   const selected = state.layout.structures.find(s => s.id === state.choice.structure);
   const region = state.layout.regions.find(r => r.id === state.choice.region);
   if (!selected) {
@@ -410,23 +743,43 @@ function renderInspect() {
   }
   panel.append(element("h2", selected.label), element("p", region.label + "／" + roleNames[selected.role]));
   panel.append(element("h3", "设计意图"), element("p", selected.intent));
+  if (selected.library_id) {
+    const tools=element("div",undefined,"pair");
+    for (const [mode,title,key] of [["move","移动轴","W"],["rotate","旋转环","E"]]) {
+      const control=button(title+" ("+key+")",()=>selectAssetTool(mode),assetTool===mode ? "primary" : "");
+      control.setAttribute("aria-keyshortcuts",key);
+      control.setAttribute("aria-pressed",String(assetTool===mode));
+      tools.append(control);
+    }
+    const spaceLabel=element("label","手柄坐标系 ");
+    const space=element("select");
+    space.add(new Option("物体局部","local"));
+    space.add(new Option("世界","world"));
+    space.value=assetSpace;
+    space.onchange=()=>{
+      if (assetGesture || drag.start) {space.value=assetSpace;return;}
+      assetSpace=space.value;
+      try {localStorage.setItem("alct.assetSpace",assetSpace);} catch {}
+      redrawAssetHandles();
+    };
+    spaceLabel.append(space);
+    panel.append(tools,spaceLabel,element("small","Alt + 左键拖动手柄复制，Esc 取消。"),button("删除场景实例（Delete）",()=>removePlacedAsset(selected.id)));
+  }
   const controls = element("div", undefined, "edit-row");
-  const edits = ["X", "Y", "Z", "旋转 °"].map((caption, i) => {
+  const angles = typeof installAssetHandles==="function" ? ["yaw_deg","pitch_deg","roll_deg"] : ["yaw_deg"];
+  const edits = ["X cm", "Y cm", "Z cm", ...["Yaw °","Pitch °","Roll °"].slice(0,angles.length)].map((caption, i) => {
     const label = element("label", caption);
     const input = element("input");
     input.type = "number"; input.step = "any"; input.required = true;
-    input.value = i === 3 ? selected.yaw_deg || 0 : selected.location_cm[i];
+    input.value = i < 3 ? selected.location_cm[i] : selected[angles[i-3]] || 0;
     label.append(input); controls.append(label); return input;
   });
-  panel.append(controls, button("应用结构变换", () => run(async () => {
-    if (edits.some(input => !input.reportValidity())) return;
-    const next = structuredClone(state.layout);
-    const row = next.structures.find(x => x.id === selected.id);
-    row.location_cm = edits.slice(0,3).map(input => Number(input.value));
-    row.yaw_deg = Number(edits[3].value);
-    await showLayout(next, null, true);
-    status("变换已更新，已重新审查。");
-  })));
+  panel.append(controls, button("应用结构变换", () => {
+    if (state.busy || edits.some(input => !input.reportValidity())) return;
+    const pose={...selected,location_cm:edits.slice(0,3).map(input=>Number(input.value))};
+    angles.forEach((axis,i)=>pose[axis]=Number(edits[i+3].value));
+    applyInstancePose(selected,pose);
+  }));
   panel.append(element("h3", "组件"));
   const entries = element("div", undefined, "stack");
   for (const component of selected.components) {
@@ -468,10 +821,67 @@ function renderInspect() {
   }
 }
 
+function reviewLocation(issue) {
+  const layout=state.layout, actual=issue.actual;
+  const check=layout.quality_checks?.find(c=>c.id===issue.id);
+  const [subject,part]=check?.subject?.split("/") || [];
+  const structure=layout.structures.find(s=>s.id===(actual?.structure || subject || issue.id));
+  const component=actual?.component || part;
+  const point=actual?.point_cm || actual?.point || (["FLOATING_STRUCTURE","ENDPOINT","ROUTE_SUPPORT"].includes(issue.code) ? actual : null);
+  const exact=Array.isArray(point) && point.every(Number.isFinite) ?
+    (point.length===3 ? point : point.length===2 && Number.isFinite(check?.elevation_cm) ? [...point,check.elevation_cm] : null) : null;
+  const link=layout.connections.find(l=>l.id===issue.id), route=layout.routes.find(r=>r.id===issue.id);
+  const region=layout.regions.find(r=>r.id===issue.id);
+  if (!(structure || exact || link || route || region)) return null;
+  let points=[];
+  if (structure) {
+    points=state.viewport.bounds.filter(e=>e.part.structure===structure.id && (!component || e.part.component===component))
+      .flatMap(e=>[e.min,e.max]);
+  } else if (region) {
+    const [x,y,X,Y]=region.bounds_cm; points=[[x,y,region.floor_z_cm],[X,Y,region.floor_z_cm+150]];
+  } else if (link || route) {
+    points=link?.points_cm || layout.connections.filter(l=>route.connections.some(id=>id.replace(/^-/,"")===l.id)).flatMap(l=>l.points_cm);
+  }
+  if (!points.length && !exact) return null;
+  return {structure,component,exact,points,region,route,link};
+}
+
+function jumpToIssue(issue) {
+  const target=reviewLocation(issue);
+  if (!target) return;
+  const {structure,component,exact,points,region,route,link}=target;
+  const regionId=structure?.region || region?.id || link?.from;
+  const building=state.layout.building_access?.find(b=>b.levels.some(l=>
+    l.structures.includes(structure?.id) || l.regions.includes(regionId)));
+  const level=building?.levels.findIndex(l=>l.structures.includes(structure?.id) || l.regions.includes(regionId));
+  state.buildingFocus=building?.id || null;state.levelFocus=level>=0 ? String(level) : null;state.plan=false;
+  clearBox();renderBuildingFocus();
+  state.choice={region:structure?.region || region?.id || link?.from,structure:structure?.id,component};
+  if (route || link) {state.route=route?.id || null;$("route-overlay").checked=true;}
+  const spans=[0,1,2].map(i=>extent(points,p=>p[i]));
+  const center=exact || spans.map(([a,b])=>(a+b)/2);
+  const size=exact ? 420 : Math.max(220,Math.hypot(...spans.map(([a,b])=>b-a)));
+  const cam=state.viewport.camera;
+  state.view={...state.view,pivot:[...center],zoom:1,fitCm:1.55*size/Math.max(1,Math.min(cam.width,cam.height))};
+  delete state.view.flyDistance;
+  state.issueMarker={point:center,layout:state.layout};
+  renderLeft();renderMap();
+  status("已定位 · "+issue.message);
+}
+
 function renderReview() {
   const panel = $("review");
   const r = state.review;
   panel.replaceChildren();
+  if (state.reviewPending) {
+    panel.append(element("p",state.reviewError || "正在审查最新布局…"));
+    if (state.reviewError) panel.append(button("重新审查",()=>{
+      state.reviewError=null;
+      refreshReviewTab();
+      reviewEditedLayout();
+    }));
+    return;
+  }
   const score = element("div", undefined, "score" + (r.passed ? "" : " bad"));
   const verdict = !r.passed ? "需要修改" :
     (r.city_plan?.mode === "review" && !r.design_review ? "纸面量化通过" : "可提交确认");
@@ -494,15 +904,10 @@ function renderReview() {
   if (r.issues.length) {
     const issues = element("div", undefined, "issues");
     for (const issue of r.issues) {
-      const item = button(issue.message, () => {
-        const structure = state.layout.structures.find(s => s.id === (issue.actual?.structure || issue.id));
-        if (structure) choose(structure.region, structure.id, issue.actual?.component || structure.components[0].id);
-        else if (state.layout.regions.some(r => r.id === issue.id)) choose(issue.id);
-        else {
-          const route = state.layout.routes.find(r => r.id === issue.id || r.connections.includes(issue.id));
-          selectRoute(route?.id || null);
-        }
-      }, "issue " + issue.severity);
+      const location=reviewLocation(issue);
+      const item=location ? button(issue.message+"　↗",()=>jumpToIssue(issue),"issue "+issue.severity)
+        : element("div",issue.message,"issue "+issue.severity);
+      if (location) item.title="定位到场景中的问题位置";
       item.append(element("small", issue.id + " · 实测 " + JSON.stringify(issue.actual) +
         " · 目标 " + JSON.stringify(issue.expected)));
       issues.append(item);
@@ -577,60 +982,268 @@ function render() {
     time.append(element("strong", estimated.seconds.toFixed(1) + " s"), element("small", estimated.distance_m + " m"));
     item.append(text,time); list.append(item);
   }
-  $("review-tab").textContent = "审查 " + state.review.score + " 分";
+  refreshReviewTab();
+  updatePanelVisibility();
+  renderLeft(); renderMap(); renderInspect(); refreshActions();
+}
+
+function updatePanelVisibility() {
   $("inspect-tab").classList.toggle("on", state.tab === "inspect");
   $("review-tab").classList.toggle("on", state.tab === "review");
   $("inspect").hidden = state.tab !== "inspect";
   $("review").hidden = state.tab !== "review";
-  renderLeft(); renderMap(); renderInspect(); renderReview(); refreshActions();
+
 }
 
 const drag = {start:null, pending:false};
+const boxMode = () => $("box-mode").getAttribute("aria-pressed") === "true";
+function clearBox() {
+  state.box = null;
+  $("box-outline").hidden = true;
+  $("box-tools").hidden = !boxMode();
+  $("box-summary").textContent = "拖框后自动复制定位文本。Esc 退出框选。";
+  $("box-copy").disabled = true;
+}
+function setBoxMode(on) {
+  $("box-mode").setAttribute("aria-pressed", String(on));
+  $("map").closest(".map-frame").classList.toggle("selecting",on);
+  $("box-tools").hidden = !on && !state.box;
+  if (!state.box) clearBox();
+  cancelMapDrag();
+  $("box-outline").hidden = true;
+}
+$("box-mode").onclick = () => setBoxMode(!boxMode());
+$("box-clear").onclick = () => {clearBox();renderMap();};
+document.addEventListener("keydown",event=>{
+  if (event.key === "Escape" && boxMode() && !document.querySelector("dialog[open]")) setBoxMode(false);
+});
+const coord = p => p.map(n => Number(n.toFixed(2))).join(", ");
+function finishBox(start,end) {
+  if (state.reviewPending) {
+    status(state.reviewError || "布局正在审查，完成后可以框选并复制最新版本的坐标。",true);
+    return;
+  }
+  const building = state.layout.building_access?.find(b=>b.id === state.buildingFocus);
+  const level = building && state.levelFocus !== null ? building.levels[Number(state.levelFocus)] : null;
+  const floorZ = state.layout.regions.find(r=>level?.regions.includes(r.id))?.floor_z_cm ?? 0;
+  const {parts, footprint, direction,onFloor} = state.viewport.selectRect(start,end,floorZ);
+  const origin = state.levelOrigin;
+  const lines = [
+    "ALCT Paper Layout 框选定位（UE 世界坐标 XYZ，厘米）",
+    "工程 " + $("project").textContent + " | 布局 " + state.layout.title + " | layout_id " + state.layout.id,
+    "layout_sha256 " + state.review.source_sha256,
+    ...(origin ? ["构建源 " + origin.map + " | revision " + origin.revision] : []),
+    ...(building ? ["建筑 " + building.id + (level ? " | 楼层 " + level.label : "")] : []),
+    (onFloor ? "地板参考面 Z="+floorZ : "穿过观察中心的视图平面") + " | 世界坐标四角 " + footprint.map(p=>"("+coord(p)+")").join(" "),
+    (state.viewport.camera.plan ? "正交" : "透视") + " | 相机位置 " + coord(state.viewport.camera.position),
+    "投影方向 " + direction.map(n=>Number(n.toFixed(8))).join(", ") + " | 选择范围含当前显示层内前后重叠构件",
+  ];
+  const regions = new Set(parts.map(({part})=>part.region));
+  const regionText = state.layout.regions.filter(r=>regions.has(r.id)).map(r=>r.id+" ("+r.label+")");
+  if (parts.length) {
+    const corners = parts.flatMap(p=>p.corners);
+    const spans = [0,1,2].map(i=>extent(corners,p=>p[i]));
+    lines.push("构件世界包围盒 min ("+coord(spans.map(s=>s[0]))+") max ("+coord(spans.map(s=>s[1]))+")",
+      "区域 " + regionText.join(", "), "region_id\tstructure_id/component_id\tworld_xyz_cm");
+    for (const {part} of parts) lines.push(part.region+"\t"+part.structure+"/"+part.component+"\t"+coord(part.position));
+  } else lines.push("未命中构件，可用参考面四角定位空地。");
+  state.box = {footprint, aliases:new Set(parts.map(({part})=>part.alias)), text:lines.join("\n")};
+  $("box-tools").hidden = false;
+  $("box-summary").textContent = "框选 " + parts.length + " 个构件 · " + regions.size + " 个区域";
+  $("box-copy").disabled = false;
+  copyBox();
+  scheduleMap();
+}
+async function copyBox() {
+  const selection = state.box;
+  if (!selection) return;
+  try {
+    await navigator.clipboard.writeText(selection.text);
+    if (selection === state.box) status("定位文本已复制，可直接粘贴到 CLI。");
+  } catch {
+    if (selection !== state.box) return;
+    $("copy-text").value = selection.text;
+    if (!$("copy-dialog").open) $("copy-dialog").showModal();
+    $("copy-text").focus(); $("copy-text").select();
+  }
+}
+$("box-copy").onclick = copyBox;
+function canvasPoint(event) {
+  const b = $("map").getBoundingClientRect();
+  return [Math.max(0,Math.min(b.width,event.clientX-b.left)),Math.max(0,Math.min(b.height,event.clientY-b.top))];
+}
 function scheduleMap() {
   if (drag.pending) return;
   drag.pending=true;
-  requestAnimationFrame(()=>{drag.pending=false;renderMap();});
+  requestAnimationFrame(now=>{
+    drag.pending=false;
+    const flying=Boolean(drag.start?.fly && flyKeys.size);
+    if (flying) flyStep(now);
+    renderMap();
+    if (flying) scheduleMap();
+  });
 }
-$("map").addEventListener("pointerdown", event => {
-  if (event.button !== 0 || !state.layout) return;
-  drag.start={x:event.clientX,y:event.clientY,pan:[...state.view.pan],moved:false};
+const mapFrame=$("map").closest(".map-frame");
+const flyKeys=new Set(), movementCodes=["KeyW","KeyA","KeyS","KeyD","KeyQ","KeyE"];
+let lastFlyTime=0, flySpeed=1;
+function updateFlyPivot(start) {
+  const eye=eyeAxis(state.view.yaw,state.view.pitch);
+  state.view.pivot=start.position.map((n,i)=>n-eye[i]*start.cam.distance);
+}
+function flyStep(now) {
+  const start=drag.start;
+  if (!start?.fly || !flyKeys.size) return;
+  const seconds=Math.min(.1,Math.max(0,(now-lastFlyTime)/1000));
+  lastFlyTime=now;
+  const direction=flightDirection(flyKeys,state.view.yaw,state.view.pitch);
+  const step=Math.max(375,Math.min(6000,start.cam.cm*180))*flySpeed*seconds;
+  start.position=start.position.map((n,i)=>n+step*direction[i]);
+  updateFlyPivot(start);
+}
+function turnHead(dx,dy) {
+  state.view.yaw-=dx*.004;
+  state.view.pitch=Math.max(-1.55,Math.min(1.55,state.view.pitch+dy*.004));
+  updateFlyPivot(drag.start);
+  scheduleMap();
+}
+document.addEventListener("mousemove",event=>{
+  if (drag.start?.fly && document.pointerLockElement===$("map")) turnHead(event.movementX,event.movementY);
+});
+document.addEventListener("pointerlockchange",()=>{
+  if (document.pointerLockElement===$("map")) {
+    if (drag.start?.fly) drag.start.locked=true;
+    else document.exitPointerLock();
+  } else if (drag.start?.locked) cancelMapDrag();
+});
+mapFrame.addEventListener("contextmenu",event=>{
+  if (event.target===$("map") || $("map-labels").contains(event.target)) event.preventDefault();
+});
+mapFrame.addEventListener("pointerdown", event => {
+  if (typeof assetGesture!=="undefined" && assetGesture) return;
+  const overLabel=event.button===2 && $("map-labels").contains(event.target);
+  if (event.target!==$("map") && !overLabel) return;
+  if (![0,1,2].includes(event.button) || drag.start || !state.layout || !state.viewport.camera) return;
+  const cam=state.viewport.camera;
+  event.preventDefault();
+  $("map").focus({preventScroll:true});
+  drag.start={x:event.clientX,y:event.clientY,cam,pivot:cam.target,yaw:state.view.yaw,pitch:state.view.pitch,
+    orbit:!cam.plan && event.button===1 && event.altKey,fly:!cam.plan && event.button===2,
+    button:event.button,pointerId:event.pointerId,moved:false,
+    selectOnly:event.button===0 && state.layout.structures.some(s=>s.id===state.choice.structure && s.library_id)};
+  if (event.button===0 && boxMode()) drag.start.corner = canvasPoint(event);
   $("map").setPointerCapture(event.pointerId);
+  if (drag.start.fly) {
+    drag.start.position=[...cam.position];
+    state.view.flyDistance=cam.distance;
+    if (event.isTrusted) $("map").requestPointerLock?.()?.catch?.(()=>{});
+  }
 });
 $("map").addEventListener("pointermove", event => {
   const start=drag.start;
-  if (!start) return;
+  if (!start || start.pointerId!==event.pointerId) return;
+  if(start.fly) {
+    if(document.pointerLockElement!==$("map")) turnHead(event.clientX-start.x,event.clientY-start.y);
+    start.x=event.clientX;start.y=event.clientY;
+    return;
+  }
   const dx=event.clientX-start.x,dy=event.clientY-start.y;
   if (!start.moved && Math.hypot(dx,dy)<4) return;
   start.moved=true;
+  if (start.corner) {
+    const p = canvasPoint(event), a = start.corner, outline = $("box-outline");
+    outline.hidden = false;
+    Object.assign(outline.style,{left:Math.min(a[0],p[0])+"px",top:Math.min(a[1],p[1])+"px",
+      width:Math.abs(p[0]-a[0])+"px",height:Math.abs(p[1]-a[1])+"px"});
+    return;
+  }
+  if (start.selectOnly) return;
   $("map").classList.add("grabbed");
-  state.view.pan=[start.pan[0]+dx,start.pan[1]+dy];
+  if (start.orbit) {
+    state.view.pivot=start.pivot;
+    state.view.yaw=start.yaw-dx*.008;
+    state.view.pitch=Math.max(-1.55,Math.min(1.55,start.pitch+dy*.008));
+  } else {
+    state.view.pivot=start.pivot.map((n,i)=>n+start.cam.cm*(-dx*start.cam.right[i]+dy*start.cam.up[i]));
+  }
   scheduleMap();
 });
 $("map").addEventListener("pointerup", event => {
   const start=drag.start;
+  if (!start || start.pointerId!==event.pointerId) return;
+  if (start.fly) {cancelMapDrag();return;}
   drag.start=null;
   $("map").classList.remove("grabbed");
-  if (!start || start.moved) return;
+  if (start?.corner) {
+    $("box-outline").hidden = true;
+    const end = canvasPoint(event);
+    if (Math.abs(end[0]-start.corner[0])>=2 && Math.abs(end[1]-start.corner[1])>=2) finishBox(start.corner,end);
+    return;
+  }
+  if (!start || start.moved || start.button!==0) return;
   const bounds = $("map").getBoundingClientRect();
   const part=state.viewport.pick([event.clientX-bounds.left,event.clientY-bounds.top]);
   if (part) choose(part.region,part.structure,part.component);
 });
-$("map").addEventListener("pointercancel",()=>{
+function cancelMapDrag() {
+  $("box-outline").hidden = true;
   drag.start=null;$("map").classList.remove("grabbed");
+  flyKeys.clear();
+  lastFlyTime=0;
+  if(document.pointerLockElement===$("map")) document.exitPointerLock();
+}
+$("map").addEventListener("pointercancel",cancelMapDrag);
+$("map").addEventListener("lostpointercapture",()=>{
+  if (!drag.start?.fly || document.pointerLockElement!==$("map")) cancelMapDrag();
 });
+window.addEventListener("mouseup",event=>{if(event.button===2 && drag.start?.fly) cancelMapDrag();});
+window.addEventListener("blur",cancelMapDrag);
+document.addEventListener("visibilitychange",()=>{if(document.hidden) cancelMapDrag();});
+window.addEventListener("keyup",event=>{flyKeys.delete(event.code);});
 function zoom(factor) {
-  state.view.zoom=Math.max(.25,Math.min(7,state.view.zoom*factor));
+  const previous=state.view.zoom;
+  state.view.zoom=Math.max(.08,Math.min(100,state.view.zoom*factor));
+  if(state.view.flyDistance && !drag.start?.fly) state.view.flyDistance*=previous/state.view.zoom;
   scheduleMap();
 }
-$("map").addEventListener("wheel", event => {
-  if (!state.layout) return;
-  event.preventDefault();zoom(event.deltaY>0?.9:1.1);
+mapFrame.addEventListener("wheel", event => {
+  if (!state.layout || !event.deltaY) return;
+  if (drag.start?.fly) {
+    event.preventDefault();
+    flySpeed=wheelFlightSpeed(flySpeed,event.deltaY,event.deltaMode);
+    scheduleMap();
+  } else if (event.target===$("map")) {
+    event.preventDefault();
+    zoom(event.deltaY>0?.9:1.1);
+  }
 },{passive:false});
 $("map").addEventListener("keydown",event=>{
-  if (!state.layout || !["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(event.key)) return;
+  if (!state.layout) return;
+  if (drag.start?.fly) {
+    if (event.code==="Escape") {cancelMapDrag();return;}
+    if (movementCodes.includes(event.code)) {
+      event.preventDefault();
+      if (!flyKeys.size) lastFlyTime=performance.now();
+      flyKeys.add(event.code);
+      scheduleMap();
+    }
+    return;
+  }
+  if (!event.ctrlKey && !event.metaKey && event.key.toLowerCase()==="z") {
+    const parts=state.viewport.visible.filter(p=>state.box ? state.box.aliases.has(p.alias) :
+      p.structure===state.choice.structure && (!state.choice.component || p.component===state.choice.component));
+    if (!parts.length) {state.view=defaultView();scheduleMap();return;}
+    const corners=parts.flatMap(p=>boundsPoints(p.bounds).map(v=>worldPoint(p,v)));
+    const spans=[0,1,2].map(i=>extent(corners,p=>p[i])), cam=state.viewport.camera;
+    state.view.pivot=spans.map(([a,b])=>(a+b)/2);
+    state.view.fitCm=Math.max(.2,1.3*Math.hypot(...spans.map(([a,b])=>b-a))/Math.min(cam.width,cam.height));
+    delete state.view.flyDistance;
+    state.view.zoom=1;scheduleMap();return;
+  }
+  if (!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(event.key)) return;
   event.preventDefault();
   const offset={ArrowLeft:[-16,0],ArrowRight:[16,0],ArrowUp:[0,-16],ArrowDown:[0,16]}[event.key];
-  state.view.pan=state.view.pan.map((value,i)=>value+offset[i]);
+  const cam=state.viewport.camera;
+  state.view.pivot=cam.target.map((n,i)=>n+cam.cm*(-offset[0]*cam.right[i]+offset[1]*cam.up[i]));
   scheduleMap();
 });
 new ResizeObserver(scheduleMap).observe($("map"));
@@ -649,13 +1262,51 @@ function clearDraftLink() {
   history.replaceState(null, "", url);
 }
 
-async function openSavedDraft(id) {
+async function openSavedDraft(id,keepView=false) {
   const {layout} = await request("/api/drafts/" + encodeURIComponent(id));
+  if (keepView && state.savedRef===state.layout && JSON.stringify(state.layout)===JSON.stringify(layout)) return;
   state.attempts = [];
-  await showLayout(layout);
+  await showLayout(layout,null,keepView && state.layout?.id===id);
+  state.savedRef = layout;
   history.replaceState(null, "", "/?draft=" + encodeURIComponent(id));
   status("已打开草案 · " + layout.title);
 }
+
+// Native file notifications arrive during builds and drag gestures as well as while idle.
+let pendingDisplay = null, liveTimer = null;
+function applyDisplay(confirmed=false) {
+  clearTimeout(liveTimer);
+  if (!pendingDisplay) return;
+  if (state.busy || !state.layout || drag.start || (typeof assetGesture!=="undefined" && assetGesture) || document.querySelector("dialog[open]")) {
+    liveTimer=setTimeout(()=>applyDisplay(confirmed),350);
+    return;
+  }
+  const {kind,draft}=pendingDisplay;
+  const followed=new URLSearchParams(location.search).get("draft");
+  if (kind==="changed" && followed!==draft) {pendingDisplay=null;return;}
+  if (!confirmed && state.savedRef!==state.layout && state.layout!==state.demoRef) {
+    $("live-update").hidden=false;
+    $("live-update").textContent="载入外部更新 · "+draft;
+    status("当前有未保存的布局。如需保留，可先导出 JSON。");
+    return;
+  }
+  pendingDisplay=null;
+  $("live-update").hidden=true;
+  run(async ()=>{
+    await openSavedDraft(draft,true);
+    status("已同步 CLI 草案 · "+state.layout.title);
+  });
+}
+$("live-update").onclick=()=>applyDisplay(true);
+window.chrome?.webview?.addEventListener("message",event=>{
+  const msg=event.data;
+  if (!["changed","show"].includes(msg?.kind) || !/^[a-z][a-z0-9_]{0,23}$/.test(msg.draft)) return;
+  if (msg.kind==="changed" && (pendingDisplay?.kind==="show" ||
+      new URLSearchParams(location.search).get("draft")!==msg.draft)) return;
+  pendingDisplay=msg;
+  clearTimeout(liveTimer);
+  liveTimer=setTimeout(()=>applyDisplay(),180);
+});
 
 $("open-draft").onclick = () => run(async () => {
   const {drafts} = await request("/api/drafts");
@@ -681,10 +1332,94 @@ $("load-draft").onclick = () => run(async () => {
 $("demo").onclick = () => run(async () => {
   state.attempts = []; await showLayout(structuredClone(state.example)); clearDraftLink(); status("已载入示例。");
 });
+function updateLevelHint() {
+  $("level-hint").textContent = $("level-source").value
+    ? "恢复此关卡构建时保存的可编辑 Paper Layout。"
+    : "使用 UE 后台读取磁盘关卡，查看并导出已加载 Actor 的变换、边界及网格引用。";
+}
+
+function updateLevelSources() {
+  const row = state.levels.find(row => row.map === $("level-select").value);
+  const sources = $("level-source");
+  sources.replaceChildren();
+  if (row) {
+    for (const id of row.documents) sources.add(new Option("Paper Layout · " + id, id));
+    sources.add(new Option("当前关卡 · Actor 快照", ""));
+  }
+  $("load-level").disabled = !row;
+  updateLevelHint();
+}
+
+function filterLevels() {
+  const query = $("level-search").value.trim().toLowerCase();
+  const select = $("level-select");
+  select.replaceChildren();
+  for (const row of state.levels.filter(row => row.map.toLowerCase().includes(query))) {
+    select.add(new Option(row.map, row.map));
+  }
+  updateLevelSources();
+}
+
+$("level-source").onchange = updateLevelHint;
+$("level-search").oninput = filterLevels;
+$("level-select").onchange = updateLevelSources;
+$("open-level").onclick = () => run(async () => {
+  const {levels} = await request("/api/levels", {});
+  state.levels = levels.sort((a,b) => Number(!!b.documents.length) - Number(!!a.documents.length) || a.map.localeCompare(b.map));
+  $("level-search").value = "";
+  filterLevels();
+  $("level-dialog").showModal();
+});
+$("load-level").onclick = () => run(async () => {
+  const map = $("level-select").value;
+  const document = $("level-source").value || null;
+  $("level-dialog").close();
+  const data = await job("/api/levels/read", {map, document});
+  if (data.snapshot) { showSnapshot(data.snapshot); return; }
+  await showLayout(data.layout);
+  state.levelOrigin = {map,revision:data.revision};
+  state.attempts = [];
+  clearDraftLink();
+  status("已打开构建源 · " + map + " · 修订 " + data.revision +
+    (data.changed || data.manual_edits ? "。含独立的 UE 修改，查看实际 Actor 请选择「当前关卡 · Actor 快照」。" : ""));
+});
+
+function showSnapshot(snapshot) {
+  if (typeof snapshot.map !== "string" || !Array.isArray(snapshot.actors) ||
+      !snapshot.actors.every(a => a && typeof a.name === "string" && typeof a.class === "string")) {
+    throw new Error("Actor 快照格式错误。");
+  }
+  state.actorSnapshot = snapshot;
+  $("snapshot-info").textContent = snapshot.map + " · 已加载 " + snapshot.actors.length + " 个 Actor";
+  $("snapshot-filter").value = "";
+  filterActors();
+  $("snapshot-dialog").showModal();
+  status("已打开 Actor 快照 · " + snapshot.map);
+}
+function filterActors() {
+  const query = $("snapshot-filter").value.trim().toLowerCase();
+  const select = $("snapshot-actor");
+  select.replaceChildren();
+  state.actorSnapshot.actors.forEach((actor,i) => {
+    const label = actor.name + " · " + actor.class;
+    if (label.toLowerCase().includes(query)) select.add(new Option(label, String(i)));
+  });
+  showActor();
+}
+function showActor() {
+  const index = $("snapshot-actor").value;
+  $("snapshot-detail").textContent = index === "" ? "没有匹配的 Actor。" :
+    JSON.stringify(state.actorSnapshot.actors[Number(index)], null, 2);
+}
+$("snapshot-filter").oninput = filterActors;
+$("snapshot-actor").onchange = showActor;
+$("snapshot-download").onclick = () => downloadJson(state.actorSnapshot, state.actorSnapshot.map.split("/").pop() + ".actors.json");
 $("open-json").onclick = () => $("json-file").click();
 async function importJson(file) {
   if (!file) return;
-  state.attempts = []; await showLayout(JSON.parse(await file.text()));
+  const data = JSON.parse(await file.text());
+  if (data.format === "alct.level-actors.v1") { showSnapshot(data); return; }
+  state.attempts = []; await showLayout(data);
   clearDraftLink();
   status("已导入并审查 " + file.name);
 }
@@ -706,13 +1441,15 @@ $("reference").onchange = event => run(async () => {
     }
   }
 });
-$("download").onclick = () => {
-  const blob = new Blob([JSON.stringify(state.layout, null, 2)+"\n"], {type:"application/json"});
+function downloadJson(data, filename) {
+  const blob = new Blob([JSON.stringify(data, null, 2)+"\n"], {type:"application/json"});
   const url = URL.createObjectURL(blob); const a = element("a");
-  a.href = url; a.download = state.layout.id + ".paper.json"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
+  a.href = url; a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+$("download").onclick = () => downloadJson(state.layout, state.layout.id + ".paper.json");
 $("save").onclick = () => run(async () => {
   const saved = await request("/api/save", {layout:state.layout});
+  state.savedRef=state.layout;
   history.replaceState(null, "", saved.url);
   status("草案已保存 · " + state.layout.title);
 });
@@ -854,7 +1591,7 @@ $("preview").onclick = () => run(async () => {
   const manual = data.manual_edits;
   const batch = data.performance;
   const replacement = data.replacement;
-  $("build-preview").textContent = map + "\n修订 " + data.revision + " · 审查 " + data.score + " 分" +
+  $("build-preview").textContent = map + "\n修订 " + data.revision + " · 审查 " + (data.score==null ? "未计算" : data.score+" 分") +
     (replacement ? "\n将替换整个 Level，包含原有 Actor 和地形。仅存在于目标关卡中的手工改动会留在备份中。" :
       "\n新增 " + changes.create + " · 重建 " + changes.rebuild + " · 移动 " + changes.update + " · 删除 " + changes.remove) +
     (data.write_batches?.length ? "\n预计施工 " + data.write_batches.length + " 批" : "") +
@@ -930,6 +1667,9 @@ $("last-result").onclick = () => {
 
 (async () => {
   try {
+    const hasLibrary = typeof installAssetHandles==="function";
+    if (hasLibrary) installAssetHandles();
+    else $("asset-library").hidden=true;
     state.viewport = new AlctViewport($("map"));
     const initial = await request("/api/start");
     state.key = initial.key; state.example = initial.example; state.metrics = initial.metrics;
@@ -953,6 +1693,7 @@ $("last-result").onclick = () => {
       return;
     }
     await showLayout(structuredClone(initial.example));
+    state.demoRef=state.layout;
     status("已载入示例。可以输入需求、上传参考或导入布局。");
   } catch (error) { status(error.message, true); }
 })();

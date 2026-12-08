@@ -119,14 +119,20 @@ def validate(layout):
                 and bounded(route["dwell_seconds"], 0, 36000), "路线需要有效连接列表和停留时长。", key)
     structures = rows(layout["structures"])
     for key, structure in structures.items():
-        require(fields(structure, {"id", "region", "label", "intent", "role", "location_cm", "components"}, {"yaw_deg"})
+        require(fields(structure, {"id", "region", "label", "intent", "role", "location_cm", "components"}, POSE | {"library_id"})
+                and ("library_id" not in structure or identifier(structure["library_id"]))
                 and structure["region"] in regions and text(structure["label"], 120) and text(structure["intent"])
                 and structure["role"] in ROLES and pose(structure), "结构需要区域、角色、意图和位姿。", key)
         for component_id, component in rows(structure["components"]).items():
-            require(fields(component, {"id", "label", "location_cm", "shape"}, POSE | APPEARANCE | {"size_hint_cm"})
+            require(fields(component, {"id", "label", "location_cm", "shape"}, POSE | APPEARANCE | {"size_hint_cm", "bounds_hint_cm"})
                     and text(component["label"], 160) and pose(component)
                     and isinstance(component["shape"], dict) and isinstance(component["shape"].get("kind"), str),
                     "组件需要名称、位姿及 ALCT 形状对象。", f"{key}/{component_id}")
+            if "bounds_hint_cm" in component:
+                box = component["bounds_hint_cm"]
+                require(component["shape"]["kind"] == "asset" and isinstance(box, list) and len(box) == 2
+                        and all(vector(v, 3, -LIMIT, LIMIT) for v in box) and all(a <= b for a,b in zip(*box)),
+                        "资产需要有效的局部包围盒。", component_id)
             require("size_hint_cm" not in component or vector(component["size_hint_cm"], 3, 1, LIMIT),
                     "静态资产的预览尺寸无效。", f"{key}/{component_id}")
     building_contract(layout, regions, connections, require)
@@ -165,7 +171,8 @@ def compile_layout(layout, revision=1):
     for structure in structures:
         group = "s_" + structure["id"]
         objects[group] = {"uuid": stable_id(document, group), "definition": "anchor",
-                          "location_cm": structure["location_cm"], "yaw_deg": structure.get("yaw_deg", 0)}
+                          "location_cm": structure["location_cm"], "yaw_deg": structure.get("yaw_deg", 0),
+                          **{k: structure[k] for k in ("pitch_deg", "roll_deg") if k in structure}}
         for part in structure["components"]:
             name = component_alias(structure["id"], part["id"])
             definition = "g_" + digest(part["shape"])[:24]
@@ -180,6 +187,8 @@ def compile_layout(layout, revision=1):
 def bounds(shape, evaluated, part):
     kind = shape["kind"]
     if kind == "asset":
+        if "bounds_hint_cm" in part:
+            return part["bounds_hint_cm"]
         size = part.get("size_hint_cm", [50, 50, 50])
         return [[-s/2 for s in size], [s/2 for s in size]]
     if kind in {"box", "stairs"}:

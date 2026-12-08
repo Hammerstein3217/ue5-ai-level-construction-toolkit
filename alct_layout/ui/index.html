@@ -6,6 +6,7 @@
   <title>ALCT · Paper Layout</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/viewport.js" defer></script>
+  <script src="/transform.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -13,6 +14,7 @@
     <div class="brand"><span class="mark">A</span><div><strong>ALCT</strong><span>Paper Layout</span></div></div>
     <div class="project" id="project">连接工程</div>
     <div class="header-actions">
+      <button id="open-level" disabled>打开 UE 关卡</button>
       <button id="open-draft" disabled>打开草案</button>
       <button id="open-json">导入 JSON</button>
       <button id="download">导出 JSON</button>
@@ -35,6 +37,10 @@
         <button class="link metrics-link" id="open-metrics">角色尺度与移动参数</button>
         <button class="link metrics-link" id="open-terrain">地形高度图</button>
       </section>
+      <section id="asset-library">
+        <div class="section-title"><h2>资产库</h2><button class="link" id="asset-add">添加工程资产</button></div>
+        <button id="open-assets" type="button">打开资产库窗口</button>
+      </section>
       <section class="region-section">
         <div class="section-title"><h2>空间结构</h2><span id="region-count" class="pill"></span></div>
         <button id="open-module" type="button" class="link">导入单栋楼变更</button>
@@ -48,16 +54,27 @@
         <div class="view-control" aria-label="视图操作">
           <select id="building-focus" aria-label="可进入建筑" hidden></select><select id="level-focus" aria-label="建筑楼层" hidden></select>
           <button id="floor-plan" type="button" title="切换俯视平面与斜俯视" hidden>楼层平面</button>
+          <button id="box-mode" type="button" aria-pressed="false" title="拖框并复制世界坐标及构件 ID">框选</button>
           <button id="zoom-out" title="缩小">−</button><button id="zoom" title="适配视图">100%</button><button id="zoom-in" title="放大">+</button>
         </div>
       </div>
       <div class="map-frame">
-        <canvas id="map" aria-label="固定 45° 正交斜俯视图" title="拖拽平移，滚轮缩放" tabindex="0"></canvas>
+        <canvas id="map" aria-label="三维布局视口" title="按住右键原地转头，W/S 前后、A/D 左右、Q 下降、E 上升，右键加滚轮调速，Alt + 中键环绕，中键平移，滚轮缩放，Z 聚焦选中构件" tabindex="0"></canvas>
         <svg id="map-labels" aria-label="区域标签"></svg>
-        <div class="view-caption">45° 斜俯视 · 固定视角</div>
+        <div id="box-outline" hidden></div>
+        <div class="view-caption">三维视口</div>
         <div class="legend"><label><input id="route-overlay" type="checkbox" checked>显示动线</label><span data-route-key><i class="main-key"></i>主线</span><span data-route-key><i class="branch-key"></i>回环／支路</span><label><input id="shell" type="checkbox">完整外壳</label></div>
         <div class="map-scale" id="scale"></div>
       </div>
+      <div id="box-tools" hidden>
+        <span id="box-summary" role="status"></span>
+        <button id="box-copy" type="button" disabled>复制定位</button>
+        <button id="box-clear" type="button">清除</button>
+      </div>
+      <dialog id="copy-dialog">
+        <form method="dialog" class="dialog-close"><button aria-label="关闭">×</button></form>
+        <h2>复制定位文本</h2><label for="copy-text">按 Ctrl+C 复制</label><textarea id="copy-text" readonly rows="8"></textarea>
+      </dialog>
       <section class="routes-section"><div class="section-title"><h2>动线与流程估时</h2><span class="pill">纸面估算</span></div><div id="routes" class="routes"></div></section>
     </section>
     <aside class="right panel">
@@ -66,8 +83,34 @@
       <section id="review" hidden></section>
     </aside>
   </main>
-  <footer class="status"><span class="status-dot"></span><span id="status" role="status">正在加载工作台</span><button class="link" id="last-result" hidden>查看构建结果</button></footer>
+  <footer class="status"><span class="status-dot"></span><span id="cli-state" hidden>CLI 已连接</span><span id="status" role="status">正在加载工作台</span><button id="live-update" hidden>载入外部更新</button><button class="link" id="last-result" hidden>查看构建结果</button></footer>
   <input id="json-file" type="file" accept=".json,application/json" hidden>
+  <dialog id="asset-dialog">
+    <form method="dialog" class="dialog-close"><button aria-label="关闭">×</button></form>
+    <h2>添加工程静态网格</h2>
+    <label for="asset-path">UE 内容浏览器中复制的引用或 /Game/ 包路径</label>
+    <input id="asset-path" spellcheck="false" placeholder="/Game/Props/SM_Chair">
+    <button id="asset-register" class="primary">读取并加入资产库</button>
+    <p id="asset-result" role="status"></p>
+  </dialog>
+  <dialog id="level-dialog" aria-labelledby="level-title">
+    <form method="dialog" class="dialog-close"><button aria-label="关闭">×</button></form>
+    <h2 id="level-title">打开工程关卡</h2>
+    <label for="level-search">查找关卡</label><input id="level-search" type="search" placeholder="名称或 /Game/ 路径">
+    <label for="level-select">已保存的 Level</label><select id="level-select"></select>
+    <label for="level-source">读取内容</label><select id="level-source"></select>
+    <p id="level-hint"></p>
+    <button class="primary" id="load-level">打开</button>
+  </dialog>
+  <dialog id="snapshot-dialog" aria-labelledby="snapshot-title">
+    <form method="dialog" class="dialog-close"><button aria-label="关闭">×</button></form>
+    <h2 id="snapshot-title">关卡 Actor 快照</h2>
+    <p id="snapshot-info"></p>
+    <label for="snapshot-filter">筛选 Actor</label><input id="snapshot-filter" type="search" placeholder="名称或类型">
+    <select id="snapshot-actor" aria-label="选择 Actor"></select>
+    <pre id="snapshot-detail"></pre>
+    <button class="primary" id="snapshot-download">导出快照 JSON</button>
+  </dialog>
   <dialog id="draft-dialog" aria-labelledby="draft-title">
     <form method="dialog" class="dialog-close"><button aria-label="关闭">×</button></form>
     <h2 id="draft-title">已保存的草案</h2>

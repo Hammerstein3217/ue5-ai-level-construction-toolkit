@@ -112,6 +112,9 @@ def grouped_batches(layout, source, objects, definitions, document, keep_individ
     groups={row["id"]:{"id":row["id"],"source_actors":0,"ue_actors":0} for row in layout.get("ue_actor_groups",())}
     assigned={"s_"+structure:row["id"] for row in layout.get("ue_actor_groups",()) for structure in row["structures"]}
     buckets=defaultdict(list)
+    library_roots = {"s_" + row["id"] for row in layout["structures"] if row.get("library_id")}
+    local_groups = {row["id"]: "s_" + row["structures"][0] for row in layout.get("ue_actor_groups", ())
+                    if len(row["structures"]) == 1 and "s_" + row["structures"][0] in library_roots}
     for name,obj in sorted(source.items()):
         parent=obj.get("parent")
         key=assigned.get(parent)
@@ -121,7 +124,8 @@ def grouped_batches(layout, source, objects, definitions, document, keep_individ
         stat["source_actors"]+=1
         stat["ue_actors"]+=1
         if obj["uuid"] not in keep_individual:
-            shell=grouped_shell(obj,source[parent],definitions[obj["definition"]])
+            frame = {"location_cm": [0, 0, 0]} if key in local_groups else source[parent]
+            shell=grouped_shell(obj,frame,definitions[obj["definition"]])
             if shell is not None:
                 buckets[key,obj.get("color_hex","")].append((name,obj,shell))
     clusters=0
@@ -153,6 +157,8 @@ def grouped_batches(layout, source, objects, definitions, document, keep_individ
             definitions[definition]=shape
             objects[name]={"uuid":ident,"definition":definition,"location_cm":center,
                            "cluster_sources":[obj["uuid"] for _,obj,_ in batch]}
+            if key in local_groups:
+                objects[name]["parent"] = local_groups[key]
             if color:
                 objects[name]["color_hex"]=color
             for alias,_,_ in batch:

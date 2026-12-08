@@ -4,11 +4,11 @@
 
 ## 1. 获取发布包
 
-在 [ALCT v0.7.0 发布页](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.7.0) 下载 `ALCT-Paper-Layout-v0.7.0-source.zip` 和 `SHA256SUMS.txt`，校验后解压。
+在 [ALCT v0.8.0 发布页](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.8.0) 下载 `ALCT-Paper-Layout-v0.8.0-source.zip` 和 `SHA256SUMS.txt`，校验后解压。
 
 ```powershell
-$ReleaseDir = 'D:/Downloads/ALCT-v0.7.0'
-$Name = 'ALCT-Paper-Layout-v0.7.0-source.zip'
+$ReleaseDir = 'D:/Downloads/ALCT-v0.8.0'
+$Name = 'ALCT-Paper-Layout-v0.8.0-source.zip'
 $Archive = Join-Path $ReleaseDir $Name
 $Expected = (Get-Content -LiteralPath (Join-Path $ReleaseDir 'SHA256SUMS.txt') |
     Where-Object { $_ -like "*  $Name" } | Select-Object -First 1) -split '\s+' | Select-Object -First 1
@@ -16,7 +16,7 @@ if ((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Expected) {
     throw 'ALCT archive hash mismatch.'
 }
 Expand-Archive -LiteralPath $Archive -DestinationPath 'D:/Tools'
-Set-Location -LiteralPath 'D:/Tools/ALCT-Paper-Layout-v0.7.0'
+Set-Location -LiteralPath 'D:/Tools/ALCT-Paper-Layout-v0.8.0'
 ```
 
 源码包包含工作台、UE 构建脚本、插件源码、Skill、规则与测试。需要已编译的地形插件时，可从 [v0.6.0](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0) 下载与 UE 5.8.4 Win64 对应的 ALCTEditor。其他引擎构建的适配要求见[几何操作手册](geometry-workflow.md)。
@@ -48,6 +48,14 @@ codex exec --help | Select-String 'ephemeral|ignore-user-config|skip-git-repo-ch
 
 ## 3. 启动并验证工作台
 
+在 Windows 源码目录运行以下命令，安装桌面工作台和资产库。升级前请关闭这两个窗口，并停止自己单独启动的旧版 ALCT 服务。安装后双击桌面的 **ALCT Paper Layout** 快捷方式即可打开，默认使用端口 8768。
+
+```powershell
+.\Install-WorkbenchShortcut.ps1 -Project $Project -Editor $Editor
+```
+
+需要从终端单独验证后端时，可使用另一个端口。
+
 ```powershell
 & $Python -m alct_layout --project $Project --editor $Editor --port 8765
 ```
@@ -61,7 +69,7 @@ $Info.project
 $Info.example.id
 ```
 
-确认 `project` 对应目标工程，`example.id` 为 `sluice_station`。浏览器打开 [本地工作台](http://127.0.0.1:8765/)，检查 45° 斜俯视、拖动与缩放、动线和结构参数。可选中 **主泵组** 的构件，检查 JSON 中的 `color_hex` 和预览配色。
+确认 `project` 对应目标工程，`example.id` 为 `sluice_station`。浏览器打开 [本地工作台](http://127.0.0.1:8765/)，检查三维透视、环绕与平移、动线和结构参数。可选中 **主泵组** 的构件，检查 JSON 中的 `color_hex` 和预览配色。
 
 ## 4. 执行 AI 工作流
 
@@ -136,3 +144,19 @@ $Review | Select-Object passed, score
 | UE 构建失败 | 查看弹窗内停止阶段及 UE 日志路径。按日志核对项目、引擎路径、插件与目标 Level 类型后重试 |
 
 交付时报告实际完成的验证范围。纸面审查是几何与设计检查，UE 重载核对的是已保存关卡，角色通行和相机表现由单独的引擎试玩确认。
+
+## Studio 资产库与 CLI
+
+在 UE 内容浏览器中复制 Static Mesh 的引用，在 Studio 左侧点「资产库 → 添加工程资产」。也可直接粘贴 `/Game/…` 包路径。首次登记由 UE 后台读取本地网格，工作台缓存预览几何；构建引用原工程资产与材质。蓝图和骨骼网格暂不支持。
+
+从工程根目录运行。将下方的 JSON 路径和 Static Mesh 路径换成自己的资产。
+
+```powershell
+.\Saved\ALCT\Desktop\alct-cli.cmd asset-publish .\my-assets\fixture.json
+.\Saved\ALCT\Desktop\alct-cli.cmd asset-add /Game/AdvancedLocomotionV4/Environment/Meshes/Complex_Crate
+.\Saved\ALCT\Desktop\alct-cli.cmd asset-list
+```
+
+CLI 或 AI 可生成一个包含 `id`、`label`、`components` 的文件。各组件使用 Paper Layout 原有的局部坐标（厘米）、欧拉角、材质和 ALCT shape。发布会先编译验证；同 ID 再发布会更新之后拖入的实例。可在已打开的工作台中看到新增条目。
+
+将条目拖至可见地板或构件。实例底部对齐鼠标命中的表面。用移动轴、旋转环或结构详情中的精确数值调整位姿，然后保存草案。每个实例有自己的结构、稳定构件 ID 和构建分组，局部形状随草案保存。工程网格依赖对应的 UE 包。资产库位于工程的 `Saved/ALCT/paper_layout/library`。

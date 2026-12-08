@@ -470,7 +470,7 @@ class PaperLayoutTest(unittest.TestCase):
         self.assertEqual(request.call_count, 2)
         self.assertIn("Correct the JSON contract", request.call_args_list[1].args[3])
 
-    def test_design_audit_blocks_same_snapshot_in_builder_after_reload(self):
+    def test_design_audit_is_advisory_for_saved_and_reloaded_build_preview(self):
         draft = self.measured_layout()
         audit = self.audit("wayfinding")
         with (patch("alct_layout.author.shutil.which", return_value="codex"),
@@ -485,9 +485,9 @@ class PaperLayoutTest(unittest.TestCase):
             Builder(editor).record_audit(result)
             builder = Builder(editor)
             self.assertEqual(builder.review(draft)["design_review"]["status"], "needs_revision")
-            with self.assertRaises(BlockoutError) as error:
-                builder.preview(draft, "/Game/Levels/Paper", "new")
-            self.assertEqual(error.exception.details["code"], "REVIEW_FAILED")
+            builder.save(draft)
+            saved = builder.load_draft(draft["id"])
+            self.assertEqual(builder.preview(saved, "/Game/Levels/Paper", "new")["score"], builder.review(saved)["score"])
 
     def test_agls_floor_sizes_distinguish_minimum_from_recommendation(self):
         passage = self.layout["connections"][0]

@@ -84,6 +84,19 @@ class Editor:
     def receipt_path(self, package):
         return self.saved / "receipts" / (package.rsplit("/", 1)[-1] + ".json")
 
+    def saved_level_file(self, package):
+        """Resolve existing Content maps for inspection, including non-ALCT names."""
+        if not isinstance(package, str) or not package.startswith("/Game/"):
+            raise BlockoutError("INVALID_MAP", "Use a /Game/... long map package name.")
+        parts = package[6:].split("/")
+        if not all(p and all(c.isalnum() or c in "_-" for c in p) for p in parts):
+            raise BlockoutError("INVALID_MAP", "Invalid level package name.")
+        content = (self.project.parent / "Content").resolve()
+        path = content.joinpath(*parts).with_suffix(".umap").resolve()
+        if not path.is_relative_to(content):
+            raise BlockoutError("INVALID_MAP", "Map resolves outside project Content.")
+        return path
+
     def read_landscape(self, package):
         if not isinstance(package,str):
             raise BlockoutError("INVALID_MAP", "Use a /Game/... long map package name.")
