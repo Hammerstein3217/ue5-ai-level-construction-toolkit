@@ -2,7 +2,7 @@
 
 ## 安装和检查
 
-1. 解压 v0.6.0 完整包，在 PowerShell 进入包含 `alct`、`ue` 和 `examples` 的目录。可选的工程内安装方式是把 `ue/ALCTEditor` 复制为工程的 `Plugins/ALCTEditor`，或将独立插件包解压到工程的 `Plugins`。确认最终路径为 `Plugins/ALCTEditor/ALCTEditor.uplugin`。如果需要在编辑器中启用插件，可从 **Edit → Plugins** 启用 **AI Level Construction Toolkit Editor** 并重启编辑器。[GitHub Releases](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases)
+1. 解压 v0.9.0 源码包，在 PowerShell 进入包含 `alct`、`ue` 和 `examples` 的目录。可选的工程内安装方式是把 `ue/ALCTEditor` 复制为工程的 `Plugins/ALCTEditor`，或将 v0.6.0 的独立插件包解压到工程的 `Plugins`。确认最终路径为 `Plugins/ALCTEditor/ALCTEditor.uplugin`。如果需要在编辑器中启用插件，可从 **Edit → Plugins** 启用 **AI Level Construction Toolkit Editor** 并重启编辑器。[GitHub Releases](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases)
 2. 将 `$engine` 和 `$env:ALCT_PROJECT` 改成实际的引擎目录和 AGLS 工程文件，再运行下列命令。
 
 ```powershell
@@ -17,6 +17,14 @@ $python = Join-Path $engine 'Binaries\ThirdParty\Python3\Win64\python.exe'
 后台命令启用引擎内置的 Python Editor Script 和 Geometry Scripting。需要原生功能时，优先使用工程 `Plugins/ALCTEditor` 下的安装，其次使用完整包提供的 `ue/ALCTEditor`，源码检出也可使用工程 `Saved/ALCT/NativePlugin` 下已有的本机编译产物。预编译插件适用于 Windows 上的 UE `5.8.4-58902052+++UE5+Release-5.8`，编辑器模块 BuildId 为 `55116800`。其他引擎构建需要用目标引擎重新编译。[AGLS 构建及验证流程](agls-validation.md)
 
 源数据查询、历史和预检用 Python。提交、碰撞查询及独立重载验证调用 `UnrealEditor-Cmd.exe`。普通几何依赖 UE 的 Python Editor Script 和 Geometry Scripting，原生地形操作需要 ALCTEditor。
+
+### UE 的碰撞与 Lumen
+
+Geometry 和 Paper Layout 构建的实体在同一 Actor 下保留可编辑几何，并用一个原生 Static Mesh Component 显示和碰撞。可复用的网格资产保存在 `/Game/ALCT/Generated/SolidMeshes`，以形状、材质和生成版本标识。发布关卡时应随关卡打包这些依赖。工程资产引用继续使用原资产的材质和碰撞。
+
+用有厚度的闭合几何制作围护，按实体建出门窗、贯通孔和凹槽。玻璃使用工程里的透光材质。UE 的软件 Lumen 用有限分辨率的网格距离场追踪光照，极薄面和大尺度合批仍要用实际游戏尺度复核。照明验收时，固定相机、曝光与天光，比较封闭和打开入口两种状态。
+
+构建等待原生网格编译，检查玩家通道和三角面碰撞，并在独立重载后用简单查询核对上表面高度。带孔和凹槽的轮廓、圆环另做通孔或背板检测。构建结果中的 `native_solid_instances` 是通过检查的原生实体实例数。已有文档在下一次实际构建时升级其旧式动态实体。
 
 共用几何关卡可在新建的空白 UE 工程中使用。AGLS 工程的共用关卡会启用现有的 AGLS GameMode 和默认 Pawn。旧版 `blockout apply` 仍是 AGLS 测试流程。
 

@@ -12,8 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from alct.blockout import (GEOMETRY_MAP, BlockoutError, change_summary, digest, map_path,
                           object_batches, object_write_batches, validate_plan)
 from alct.editor import Editor, file_hash, read_path, terrain_transition, write_json
+from alct.mesh_data import ue_faces
 from blockout_color import checked_color, ensure_colors, material_path
 from profile_geometry import build_profile, check_profile_collision, profile_bounds
+import solid_mesh
 
 
 GAME_MODE = "/Game/AdvancedLocomotionV4/Blueprints/GameModes/ALS_GameMode_SP"
@@ -160,6 +162,8 @@ def mesh_class(obj):
 
 
 def mesh_component(actor):
+    if isinstance(actor, u.DynamicMeshActor):
+        return solid_mesh.render_component(actor) or actor.get_dynamic_mesh_component()
     return actor.get_component_by_class(u.MeshComponent)
 
 
@@ -207,7 +211,11 @@ def populate_mesh(mesh, shape):
         vertices = shape["vertices_cm"]
         buffers.set_editor_property("vertices", [u.Vector(*v) for v in vertices])
         buffers.set_editor_property("uv0", [u.Vector2D(x / 100, y / 100) for x, y, _ in vertices])
-        buffers.set_editor_property("triangles", [u.IntVector(*f) for f in shape["triangles"]])
+        try:
+            triangles = ue_faces(vertices, shape["triangles"])
+        except ValueError as exc:
+            raise BlockoutError("GEOMETRY_FAILED", str(exc)) from exc
+        buffers.set_editor_property("triangles", [u.IntVector(*f) for f in triangles])
         mesh.append_buffers_to_mesh(buffers)
         if "normal_angle_deg" in shape:
             options = u.GeometryScriptSplitNormalsOptions()
@@ -265,10 +273,8 @@ def build_actor(actor, obj, assets, plan_id):
     if path:
         component.set_material(0, assets[path])
     require(mesh.get_triangle_count() > 0 and mesh.get_is_closed_mesh(), "GEOMETRY_FAILED", obj["label"], obj["id"])
-    component.set_collision_profile_name("BlockAll")
-    component.enable_complex_as_simple_collision()
-    component.set_deferred_collision_updates_enabled(False, True)
-    component.update_collision(False)
+    solid_mesh.bake(actor, obj, assets.get(path))
+    component.set_deferred_collision_updates_enabled(False, False)
     return actor
 
 
@@ -305,7 +311,7 @@ def mesh_bounds(shape):
     return [min(xs), min(ys), 0], [max(xs), max(ys), height]
 
 
-def check_dynamic(actor, obj):
+def check_dynamic(actor, obj, native_required=False):
     component = actor.get_dynamic_mesh_component()
     mesh = component.get_dynamic_mesh()
     ident = obj["id"]
@@ -316,11 +322,14 @@ def check_dynamic(actor, obj):
         matches(as_list(actual.min), expected_min) and matches(as_list(actual.max), expected_max),
         "GEOMETRY_BOUNDS", f'{obj["label"]}: actual {actual}, expected {expected_min} through {expected_max}.', ident,
     )
-    require(
-        component.is_query_collision_enabled()
-        and component.get_editor_property("collision_type") == u.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE,
-        "COLLISION_FAILED", obj["label"], ident,
-    )
+    native = solid_mesh.render_component(actor)
+    if native:
+        solid_mesh.verify(actor, obj, native)
+        component = native
+    else:
+        require(not native_required and component.is_query_collision_enabled()
+                and component.get_editor_property("collision_type") == u.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE,
+                "COLLISION_FAILED", obj["label"], ident)
     tri = mesh.get_triangle_count()
     if obj["shape"]["kind"] == "torus":
         transform = actor.get_actor_transform()
@@ -387,6 +396,10 @@ def check_world(world, plan, terrain=None, workspace=False, package=None, record
     recessed_count = 0
     loft_count = 0
     colored_count = 0
+    native_count = 0
+    native_required = solid_mesh.TAG + ":" + plan["plan_id"] in tags(settings)
+    # Also wait in mixed-generation levels, before the plan has received its upgrade marker.
+    u.SystemLibrary.execute_console_command(world, "Editor.AsyncStaticMeshCompilationFinishAll")
     for obj in plan["objects"]:
         ident = obj["id"]
         actor = actors[ident]
@@ -409,7 +422,8 @@ def check_world(world, plan, terrain=None, workspace=False, package=None, record
             "TRANSFORM_MISMATCH", obj["label"], ident,
         )
         if isinstance(actor, u.DynamicMeshActor):
-            triangles += check_dynamic(actor, obj)
+            triangles += check_dynamic(actor, obj, native_required)
+            native_count += solid_mesh.render_component(actor) is not None
             torus_traces += obj["shape"]["kind"] == "torus"
             opening_count += len(obj["shape"].get("holes_cm", []))
             recessed_count += len(obj["shape"].get("recesses", []))
@@ -432,7 +446,7 @@ def check_world(world, plan, terrain=None, workspace=False, package=None, record
     result = {
         "map": package or (GEOMETRY_MAP if workspace else map_path(plan)),
         "actor_count": len(actors), "asset_instances": asset_count,
-        "dynamic_triangles": triangles, "torus_collision_traces": torus_traces,
+        "dynamic_triangles": triangles, "native_solid_instances": native_count, "torus_collision_traces": torus_traces,
         "profile_openings": opening_count, "profile_recesses": recessed_count,
         "profile_lofts": loft_count, "attachments": attachment_count,
         "external_loaded_actors": len(external) if package or not workspace else 0,
@@ -628,10 +642,21 @@ def apply(editor, job):
                 init_world(world, {"plan_id": WORKSPACE_SETUP}, None)
             folder = "ALCT/" + plan["plan_id"].removeprefix("geo_")
             delta = change_summary(previous, plan)
+            actors, support, _ = discover(world, plan["plan_id"])
+            upgraded = []
+            for key in ("unchanged", "update"):
+                keep = []
+                for ident in delta[key]:
+                    actor = actors[ident]
+                    if isinstance(actor, u.DynamicMeshActor) and solid_mesh.render_component(actor) is None:
+                        upgraded.append(ident)
+                    else:
+                        keep.append(ident)
+                delta[key] = keep
+            delta["rebuild"].extend(upgraded)
             unchanged = set(delta["unchanged"])
             updated = set(delta["update"])
             rebuilt = set(delta["rebuild"])
-            actors, support, _ = discover(world, plan["plan_id"])
             terrain_write = None
             heightfield_write = None
             if old_terrain is not None or new_terrain is not None:
@@ -666,7 +691,11 @@ def apply(editor, job):
                         update_transform(actor, obj)
                         path = material_path(obj)
                         if path != material_path(old_objects[ident]):
-                            mesh_component(actor).set_material(0, assets.get(path))
+                            if isinstance(actor, u.DynamicMeshActor):
+                                actor.get_dynamic_mesh_component().set_material(0, assets.get(path))
+                                solid_mesh.bake(actor, obj, assets.get(path))
+                            else:
+                                mesh_component(actor).set_material(0, assets.get(path))
                         continue
                     actor = actors.get(ident)
                     if actor is not None and not isinstance(actor, mesh_class(obj)):
@@ -684,7 +713,9 @@ def apply(editor, job):
                     apply_attachment(actors[obj["id"]], obj, actors)
             settings = world.get_world_settings()
             marker = PLAN + (plan["plan_id"] + ":" if workspace else "")
-            settings.tags = [tag for tag in tags(settings) if not tag.startswith(marker)] + [marker + digest(plan)]
+            solid_marker = solid_mesh.TAG + ":" + plan["plan_id"]
+            settings.tags = [tag for tag in tags(settings) if not tag.startswith(marker) and tag != solid_marker
+                             ] + [marker + digest(plan), solid_marker]
             if workspace:
                 check_workspace(world, {**members, plan["plan_id"]: digest(plan)}, bool(custom_package))
             if protected is not None:
@@ -692,6 +723,7 @@ def apply(editor, job):
                         "A protected actor would change. This layout was not saved.")
             report = check_world(world, plan, new_terrain, workspace, custom_package)
             report["write_batches"] = write_batches
+            report["upgraded_legacy_solids"] = len(upgraded)
             if terrain_write is not None:
                 report["terrain_write"] = terrain_write
             if heightfield_write is not None:

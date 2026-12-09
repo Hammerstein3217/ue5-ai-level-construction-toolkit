@@ -79,6 +79,7 @@ def exercise(directory):
     assert submit(directory, 0, "make", ops, preview=True)["preview"]
     assert run("history", DOCUMENT)["head"] == 0
     first = submit(directory, 0, "make", ops)
+    assert first["verification"]["native_solid_instances"] == 26
     assert first["verification"]["torus_collision_traces"] == 1
     assert first["verification"]["profile_openings"] == 1
     assert first["verification"]["profile_lofts"] == 1

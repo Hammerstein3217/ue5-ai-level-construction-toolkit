@@ -4,6 +4,69 @@ import math
 from collections import Counter
 
 
+def ue_faces(vertices, triangles):
+    """Orient disconnected solids for UE; retain relative winding of enclosed cavity shells."""
+    adjacent = [[] for _ in vertices]
+    for i, face in enumerate(triangles):
+        for v in face:
+            adjacent[v].append(i)
+
+    pending = set(range(len(triangles)))
+    shells = []
+    while pending:
+        faces = [pending.pop()]
+        used = set()
+        for i in faces:
+            for v in triangles[i]:
+                if v not in used:
+                    used.add(v)
+                    for j in adjacent[v]:
+                        if j in pending:
+                            pending.remove(j)
+                            faces.append(j)
+        origin = vertices[triangles[faces[0]][0]]
+        volume = math.fsum(determinant(*(relative(vertices[v], origin) for v in triangles[i])) for i in faces)
+        if volume == 0:
+            raise ValueError("A closed mesh shell has zero signed volume.")
+        bounds = [(min(axis), max(axis)) for axis in zip(*(vertices[v] for v in used))]
+        shells.append((abs(volume), volume > 0, bounds, faces, origin))
+
+    result = list(triangles)
+    enclosing = []
+    for _, reverse, bounds, faces, origin in sorted(shells, key=lambda row: -row[0]):
+        for outer_bounds, outer_faces, outer_reverse in reversed(enclosing):
+            if all(a <= c and d <= b for (a, b), (c, d) in zip(outer_bounds, bounds)):
+                # Bounding boxes alone misclassify islands in a concave shell or in a through-hole.
+                angles = []
+                for i in outer_faces:
+                    a, b, c = (relative(vertices[v], origin) for v in triangles[i])
+                    la, lb, lc = math.hypot(*a), math.hypot(*b), math.hypot(*c)
+                    denominator = la*lb*lc + dot(a,b)*lc + dot(b,c)*la + dot(c,a)*lb
+                    angles.append(2 * math.atan2(determinant(a,b,c), denominator))
+                if abs(math.fsum(angles)) > 2 * math.pi:
+                    reverse = outer_reverse
+                    break
+        enclosing.append((bounds, faces, reverse))
+        if reverse:
+            for i in faces:
+                a, b, c = triangles[i]
+                result[i] = [a, c, b]
+    return result
+
+
+def relative(point, origin):
+    return tuple(a-b for a, b in zip(point, origin))
+
+
+def dot(a, b):
+    return sum(x*y for x, y in zip(a, b))
+
+
+def determinant(a, b, c):
+    return (a[0]*(b[1]*c[2]-b[2]*c[1]) + a[1]*(b[2]*c[0]-b[0]*c[2])
+            + a[2]*(b[0]*c[1]-b[1]*c[0]))
+
+
 def split_face(vertices, triangles, index):
     a, b, c = triangles[index]
     center = [sum(values) / 3 for values in zip(vertices[a], vertices[b], vertices[c])]
