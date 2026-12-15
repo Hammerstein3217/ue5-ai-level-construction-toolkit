@@ -142,6 +142,10 @@ class Builder:
         if overrides:
             content = extract_cluster_sources(content, head["content"], overrides)
         performance = None
+        baked, packed = {}, []
+        if any(s.get("single_actor") for s in layout["structures"]):
+            from alct.assets.paper import compact
+            content, plan, baked, packed = compact(layout,content,revision+1,overrides)
         profile = self.build_profile(layout)
         box_batches = profile == "clustered" or (profile == "auto" and len(plan["objects"]) >= 500)
         if box_batches or (profile != "individual" and layout.get("ue_actor_groups")):
@@ -156,6 +160,11 @@ class Builder:
             if performance:
                 performance["ue_actors"] = len(plan["objects"])
                 performance["actor_reduction"] = performance["source_actors"] - len(plan["objects"])
+        if packed:
+            performance = performance or {"geometry_clusters":0}
+            performance.update(source_actors=source_count,ue_actors=len(plan["objects"]),
+                               actor_reduction=source_count-len(plan["objects"]),packed=packed,
+                               unique_packed_meshes=len(baked))
         if not replacing:
             workspace.check_heightfield(plan, state)
         changes = change_summary(previous, plan)
@@ -190,13 +199,13 @@ class Builder:
             preview["optimized_plan_sha256"] = digest(plan)
         preview["approval"] = digest({k:v for k,v in preview.items() if k not in {"score","design_review_sha256"}})
         preview["write_batches"] = [len(batch) for batch in object_write_batches(plan, changes)]
-        return preview, (workspace, state, document, directory, head, content, previous, plan, rebase, overrides)
+        return preview, (workspace, state, document, directory, head, content, previous, plan, rebase, overrides, baked)
 
     def commit(self, layout, package, mode, confirmation, *, progress=lambda phase: None):
         progress("prepare")
         with self.editor.apply_lock():
             preview, data = self.prepare(layout, package, mode)
-            workspace, state, document, directory, head, content, previous, plan, rebase, overrides = data
+            workspace, state, document, directory, head, content, previous, plan, rebase, overrides, baked = data
             if confirmation != preview["approval"]:
                 raise BlockoutError("STALE_APPROVAL", "布局或磁盘关卡已变化，请重新预览和确认。")
             if preview.get("terrain_edits", {}).get("overlap_vertices"):
@@ -225,6 +234,8 @@ class Builder:
             entry = {**result, "request_sha256": digest(batch), "content": content, "cursor": len(sources)-1,
                      "source_revisions": sources, "generator_version": ENGINE_VERSION, "result": result,
                      "layout": layout, "manual_edits": overrides}
+            if baked:
+                self.editor.run("bake_assemblies", meshes=baked)
             return workspace.commit(document, entry, plan, previous, state, batch, None, progress=progress, rebase=rebase)
 
     def check_editor(self, package):

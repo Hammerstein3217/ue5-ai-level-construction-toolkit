@@ -14,7 +14,8 @@ description: Use ALCT Paper Layout to turn a level brief, references or paper wh
 ## Choose construction detail
 
 - Without UE or a project, run `python -m alct_layout --offline` from this checkout. Read `docs/structural-detail.md`. With offline data, identify the source of the player metrics and report engine checks as pending.
-- Default to structured detail. Use massing studies for early routing and hero detail for player-facing focal objects. Trace approach, recognition and interaction. Express reasons for specific overhangs, recesses, shoulder clearances and support in the structure intent.
+- Read `docs/pbr-assets.md`. Default to `detail_level:auto`. Pass the current draft, snapshot or reference when available. Assess scene style before generation. Report the evidence, selected mode and focus in the user’s language. Never infer a realistic scene from asset paths alone. Mention uncertainty and let the user correct the style.
+- Choose `scene` for spatial review, `asset` for close inspection or high fidelity. An established PBR scene requires `asset` even for background props. Preserve stylized art direction. Prefer shared meshes for repeated props and set `single_actor:true` for independent props. Reserve component pivots for actual articulation. Trace approach, recognition and interaction. Express reasons for specific overhangs, recesses, shoulder clearances and support in the structure intent.
 - Set human-readable `category`, `part` and `label`. Keep stable IDs. Inspect the review's `detail` hints alongside player sightlines and source evidence. For a single change, prefer `/api/refine` or an explicit local component edit. Recheck the full layout and compare IDs, attachment, openings and walking space.
 
 ## Check urban routes and entrances

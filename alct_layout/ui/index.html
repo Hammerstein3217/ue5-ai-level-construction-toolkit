@@ -28,17 +28,26 @@
         <div class="section-title"><h2>输入与生成</h2><button class="link" id="demo">载入示例</button></div>
         <label for="task-profile">任务配置</label>
         <select id="task-profile" disabled></select>
-        <label for="detail-level">构造精度</label>
+        <label for="detail-level">制作模式</label>
         <select id="detail-level">
-          <option value="study">体块推敲 · 尺度与路线</option>
-          <option value="structured" selected>结构细化 · 分件与构造</option>
-          <option value="hero">近景精制 · 追加局部生成</option>
+          <option value="auto" selected>AI 自动选择</option>
+          <option value="scene">场景模式 · 布局与结构</option>
+          <option value="asset">精制资产模式 · 曲面与材质</option>
         </select>
-        <label for="brief">关卡需求</label>
+        <label for="scene-style">现有场景风格</label>
+        <select id="scene-style">
+          <option value="auto" selected>根据草案、描述和参考图判断</option>
+          <option value="pbr">写实 PBR · 自动采用高精度</option>
+          <option value="stylized">风格化</option>
+          <option value="blockout">体块场景</option>
+        </select>
+        <p class="mode-note" id="mode-note" role="status" aria-live="polite"></p>
+        <label for="brief">关卡或单件资产需求</label>
         <textarea id="brief" rows="5" placeholder="输入关卡描述、故事背景、区域与连接要求…"></textarea>
-        <label class="upload" for="reference"><span aria-hidden="true">↑</span><span id="file-label">添加气泡图或纸面白盒</span></label>
+        <label class="upload" for="reference"><span aria-hidden="true">↑</span><span id="file-label">添加场景截图、参考图或白盒</span></label>
         <input id="reference" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,.txt,.md,.json" hidden>
         <div class="pair"><button class="primary" id="author" disabled>生成布局</button><button id="revise" disabled>AI 修改</button></div>
+        <button id="design-prop" type="button">生成单件资产 · GLB</button>
         <button class="link metrics-link" id="city-plan" hidden disabled>审查现有街区规划</button>
         <button class="link metrics-link" id="open-metrics">角色尺度与移动参数</button>
         <button class="link metrics-link" id="open-terrain">地形高度图</button>

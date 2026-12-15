@@ -5,6 +5,12 @@ description: Analyze a reference into an editable geometry plan, then create, co
 
 # ALCT Agent
 
+## Choose fidelity and assembly
+
+Inspect the current layout, reference image, material evidence and intended player distance. Explain the observed style and chosen production mode before generating. If uncertain, disclose the missing evidence and choose by use. A material name alone cannot identify the scene. Existing PBR environments require `asset` even for background items. Use `scene` for layout or proxies, `asset` for focal or high-detail objects. Reuse meshes without downgrading matching assets.
+
+For one prop see `docs/pbr-assets.md`. Use `python -m alct asset --brief "..." --layout ... --output ...glb` with the current scene when available. Only use the example tourer for a compatible coupe. Preserve the manifest, semantic IDs and local pivots. Default to one Actor and fixed geometry. Separate moving components only where needed. Report sections, unique meshes and the difference between offline verification and UE checks. Reuse approved manifests on the build machine.
+
 ## Plan from the reference
 
 1. Inspect the description and references for scale, silhouette, thickness, openings, symmetry, joints and pivots. Record inferred dimensions and hidden details that affect geometry or later edits.

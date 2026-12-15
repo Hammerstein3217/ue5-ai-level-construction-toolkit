@@ -17,7 +17,7 @@ from alct.editor import Editor, read_path
 from alct.heightfield import GRID_SIZES, MAX_CELL_CM, MIN_CELL_CM, encode_heightmap, terrain_source, visible_heights
 
 from .author import author, refine_selected, review_city
-from .detail import guidance
+from alct.assets.decision import LEGACY, MODES, STYLES
 from .build import Builder
 from .design import AGLS
 from .graybox import layout_terrain, read_level_terrain
@@ -276,7 +276,16 @@ class Handler(BaseHTTPRequestHandler):
             return {"layout": layout, "review": builder.review(layout)}
         if path == "/api/preview":
             return builder.preview(data["layout"], data["map"], data["mode"])
-        if path in {"/api/author", "/api/city-plan", "/api/refine"}:
+        if path == "/api/export-prop":
+            from alct.assets.cli import download
+            from alct.assets.paper import pack_structure
+            layout = data["layout"]
+            content,_ = compile_layout(layout)
+            row = next((s for s in layout["structures"] if s["id"]==data["structure"]),None)
+            if not row:
+                raise BlockoutError("INVALID_LAYOUT","找不到要导出的结构。")
+            return download(pack_structure(row,content),layout.get("design_choice"),row)
+        if path in {"/api/author", "/api/city-plan", "/api/refine", "/api/design-prop"}:
             if "detail_kits" in data:
                 raise BlockoutError("EXPLICIT_DETAIL_REQUIRED", "请通过 /api/detail-kits 主动添加已选构件。")
             task_profile = data.get("task_profile")
@@ -287,10 +296,21 @@ class Handler(BaseHTTPRequestHandler):
                 for key in ("capsule_diameter_cm", "capsule_height_cm", "step_cm", "slope_deg"):
                     if abs(metric[key] - self.server.metrics[key]) > .1:
                         raise BlockoutError("PROJECT_METRIC", f"{key} 与现有 AGLS 角色尺度不符。")
+            scene_style = data.get("scene_style","auto")
+            detail_level = data.get("detail_level","auto")
+            if (not isinstance(detail_level,str) or detail_level not in {*MODES,*LEGACY,"auto"} or
+                    not isinstance(scene_style,str) or scene_style not in {*STYLES,"auto"}):
+                raise BlockoutError("INVALID_DETAIL_LEVEL","场景风格或生成模式无效。")
+            if path == "/api/design-prop":
+                from alct.assets.cli import download, generated
+                def design_prop(progress):
+                    return download(*generated(data.get("brief",""),data.get("style_context"),
+                        detail_level,scene_style,reference=data.get("attachment"),progress=progress))
+                return self.server.enqueue(design_prop,message="评估场景风格和单件资产精度")
             if path == "/api/refine":
                 return self.server.enqueue(lambda progress: refine_selected(
                     data.get("brief", ""), data.get("attachment"), data.get("current"), data.get("structure"),
-                    metric, progress, profile=self.server.profile))
+                    metric, progress, profile=self.server.profile, scene_style=scene_style))
             if path == "/api/city-plan":
                 current = data["current"]
                 if not isinstance(current, dict):
@@ -307,13 +327,11 @@ class Handler(BaseHTTPRequestHandler):
 
                 return self.server.enqueue(plan, message="准备城市规划审查")
 
-            detail_level = data.get("detail_level", "structured")
-            guidance(detail_level)
 
             def generate(progress):
                 result = author(data["brief"], data.get("attachment"), metric, data.get("current"),
                                 progress, profile=self.server.profile, task_profile=task_profile,
-                                detail_level=detail_level)
+                                detail_level=detail_level,scene_style=scene_style,style_context=data.get("style_context"))
                 builder.record_audit(result)
                 return result
             return self.server.enqueue(generate)

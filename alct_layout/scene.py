@@ -1,6 +1,7 @@
 """Render ALCT source as reusable viewport meshes."""
 
 from alct.blockout import digest
+from alct.assets.bundle import preview_key
 from alct.tessellation import ANCHOR_PREVIEW_BOUNDS, preview_mesh
 from .model import compile_layout, geometry
 
@@ -15,7 +16,7 @@ def scene(layout, library=None, known_meshes=frozenset()):
         mesh_source = [shape, part["bounds"]]
         real_preview = False
         if library and shape["kind"] == "asset":
-            path = shape["path"]
+            path = preview_key(shape)
             if path not in preview_versions:
                 try:
                     stat = library.preview_path(path).stat()

@@ -264,7 +264,7 @@ def validate_plan(plan):
         if not isinstance(kind, str) or kind not in SHAPES:
             raise BlockoutError("UNSUPPORTED_CAPABILITY", f"Unsupported shape: {kind!r}.", ident)
         profile_fields = {"holes_cm", "recesses"} if kind in {"extrusion", "profile_loft"} else set()
-        mesh_fields = {"normal_angle_deg"} if kind == "mesh" else set()
+        mesh_fields = {"normal_angle_deg"} if kind == "mesh" else ({"pieces"} if kind == "asset" else set())
         if not fields(shape, SHAPES[kind] | {"kind"}, profile_fields | mesh_fields):
             fail(f"Invalid fields for {kind}.", ident)
         if kind == "anchor" and ("material_path" in obj or "color_hex" in obj):
@@ -295,6 +295,18 @@ def validate_plan(plan):
             isinstance(shape["path"], str) and len(shape["path"]) <= 240 and ASSET_PATH.fullmatch(shape["path"])
         ):
             fail("asset needs a UE package path, for example /Engine/BasicShapes/Cube.", ident)
+        if kind == "asset" and "pieces" in shape:
+            pieces = shape["pieces"]
+            if not isinstance(pieces,list) or not 1<=len(pieces)<=32:
+                fail("Expected 1 to 32 attached meshes.", ident)
+            names = {"body"}
+            for part in pieces:
+                if not (fields(part, {"id","location_cm","path"}) and isinstance(part["id"],str) and
+                        re.fullmatch(r"[a-z][a-z0-9_]{0,23}",part["id"]) and part["id"] not in names and
+                        vector(part["location_cm"],3,-90000,90000) and isinstance(part["path"],str) and
+                        len(part["path"])<=240 and ASSET_PATH.fullmatch(part["path"])):
+                    fail("Invalid mesh piece, local pivot or repeated ID.", ident)
+                names.add(part["id"])
         if kind == "mesh":
             from .mesh_data import valid_shell
 

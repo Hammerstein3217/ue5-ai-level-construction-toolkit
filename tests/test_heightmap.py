@@ -69,7 +69,7 @@ class HeightmapTest(unittest.TestCase):
                             "fix":""} for k in DESIGN_CHECKS], "playtest":["Walk through the junction and verify ground support."]}
         with (patch("alct_layout.author.shutil.which", return_value="codex"),
               patch("alct_layout.author.ask_codex", side_effect=[deepcopy(draft),audit]) as ask):
-            result = author("Add shaped terrain beyond the buildings.", None, draft["metrics"], max_attempts=1)
+            result = author("Add shaped terrain beyond the buildings.", None, draft["metrics"], max_attempts=1, detail_level="structured")
         layout = result["layout"]
         self.assertEqual(layout["terrain_recipe"], SMALL)
         self.assertTrue(result["review"]["passed"], result["review"]["issues"])

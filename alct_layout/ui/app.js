@@ -85,7 +85,9 @@ function refreshActions() {
   $("open-level").disabled = state.busy || !state.key;
   $("task-profile").disabled = state.busy || !state.defaultTaskProfile;
   $("detail-level").disabled = state.busy;
+  $("scene-style").disabled = state.busy;
   $("author").disabled = $("task-profile").disabled;
+  $("design-prop").disabled = state.busy || !state.key;
   $("load-draft").disabled = state.busy || !$("draft-select").value;
   $("revise").disabled = state.busy || !state.layout;
   const urban = state.taskProfiles?.[$("task-profile").value]?.city_planning === true;
@@ -288,7 +290,9 @@ async function showLayout(layout, review = null, keepView = false) {
   }
   lastInstanceEdit = null;
   state.layout = layout;
+  if (!keepView) state.actorSnapshot=null;
   state.review = result;
+  modeNotice();
   if (keepView) {
     const activeBuilding=layout.building_access?.find(b=>b.id===state.buildingFocus);
     if (!activeBuilding) state.buildingFocus=null;
@@ -828,12 +832,39 @@ function renderInspect() {
   const parts = new Map(state.review.parts.filter(p=>p.structure===selected.id).map(p=>[p.component,p]));
   const part = parts.get(state.choice.component);
   editNames(panel, region, selected, source);
+  const canPack = selected.components.every(c=>!["asset","anchor"].includes(c.shape.kind)) ||
+    (selected.components.length===1 && selected.components[0].shape.kind==="asset" &&
+     selected.components[0].location_cm.every(v=>!v) &&
+     !["yaw_deg","pitch_deg","roll_deg"].some(k=>selected.components[0][k]));
+  if (canPack) {
+    if (selected.components.every(c=>c.shape.kind!=="asset")) {
+      panel.append(button("导出此结构 · GLB",()=>run(async()=>{
+        const result = await request("/api/export-prop",{layout:state.layout,structure:selected.id});
+        saveProp(result);
+      })));
+    }
+    const label = element("label");
+    const single = element("input");
+    single.type="checkbox"; single.checked=!!selected.single_actor;
+    single.disabled=!!Object.keys(selected.pivots_cm||{}).length || selected.components.some(c=>c.pbr);
+    if (single.disabled) label.title="此结构的轴心或 PBR 材质依赖单 Actor 构建。";
+    single.onchange=()=>run(async()=>{
+      const next = structuredClone(state.layout);
+      next.structures.find(row=>row.id===selected.id).single_actor=single.checked;
+      await showLayout(next,null,true);
+      status("已更新构建方式。预览构建时可核对 Actor 数量。");
+    });
+    label.append(single," 在 UE 中打包为单个 Actor");
+    panel.append(label);
+  }
   const detail = state.review.detail?.find(row=>row.id===selected.id);
   if (detail) {
     for (const note of detail.notes) panel.append(element("p",note));
     panel.append(button(detail.instance ? "AI 仅细化此实例" : "AI 仅细化此结构", () => run(async () => {
       const data = await authorInputs(true);
-      const result = await job("/api/refine", {...data,structure:selected.id});
+      const result = await job("/api/refine", {...data,structure:selected.id},progress=>{
+        if (progress.message?.includes("模式")) $("mode-note").textContent=progress.message;
+      });
       await showLayout(result.layout,result.review,true);
       state.attempts = [];
       clearDraftLink();
@@ -1459,6 +1490,7 @@ function showSnapshot(snapshot) {
     throw new Error("Actor 快照格式错误。");
   }
   state.actorSnapshot = snapshot;
+  modeNotice();
   $("snapshot-info").textContent = snapshot.map + " · 已加载 " + snapshot.actors.length + " 个 Actor";
   $("snapshot-filter").value = "";
   filterActors();
@@ -1543,11 +1575,60 @@ async function authorInputs(revision) {
   }
   return {brief, attachment, metrics:state.metrics || (revision ? state.layout?.metrics : null),
     task_profile:$("task-profile").value, detail_level:$("detail-level").value,
+    scene_style:$("scene-style").value,
+    style_context:revision ? null : sceneContext(),
     current:revision ? state.layout : null};
 }
 
+function sceneContext() {
+  const snapshot = state.actorSnapshot;
+  if (snapshot) {
+    const actors = snapshot.actors.filter(a=>a.materials?.length || a.static_meshes?.length).slice(0,24)
+      .map(({name,materials,static_meshes})=>({name,materials,static_meshes}));
+    return {format:snapshot.format,map:snapshot.map,actors};
+  }
+  if (!state.layout || state.layout===state.demoRef) return null;
+  const {title,intent,design_choice,structures} = state.layout;
+  return {title,intent,design_choice,structures:structures.map(({label,role,intent,components})=>({
+    label,role,intent,components:components.map(({material_path,pbr})=>({material_path,pbr}))
+  }))};
+}
+
+function saveProp(result) {
+  const bytes=Uint8Array.from(atob(result.zip),c=>c.charCodeAt(0));
+  const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
+  const a=element("a");
+  a.href=url; a.download=result.filename; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+  $("mode-note").textContent=result.notice;
+  const stats=result.stats;
+  status("已导出 "+result.filename+" · UE 计划 1 个 Actor，"+stats.mesh_components+" 个组件，"+
+          stats.material_sections+" 个材质分区。");
+}
+$("design-prop").onclick=()=>run(async()=>{
+  const data=await authorInputs(false);
+  const result=await job("/api/design-prop",data,progress=>{
+    if (progress.message) $("mode-note").textContent=progress.message;
+  });
+  saveProp(result);
+});
+function modeNotice() {
+  const style = $("scene-style").value;
+  const stored = state.actorSnapshot ? null : state.layout?.design_choice;
+  const pbr = style==="pbr" || (style==="auto" && stored?.style==="pbr");
+  $("mode-note").textContent = pbr ?
+    "场景为写实 PBR，将使用精制资产模式。重复摆放优先复用网格。" +
+      (stored?.style==="pbr" ? stored.reason+" 重点部位为"+stored.focus : "") :
+    state.actorSnapshot ? "新生成将参考已打开的关卡快照 "+state.actorSnapshot.map+"。资产名称不能单独证明风格。" :
+    (state.review?.mode_notice ? "上次评估 · "+state.review.mode_notice : "生成前先评估风格。可附上当前场景截图。");
+}
+$("scene-style").onchange = modeNotice;
+$("detail-level").onchange = modeNotice;
+
 async function authorLayout(revision) {
-  const generated = await job("/api/author", await authorInputs(revision));
+  const generated = await job("/api/author", await authorInputs(revision), progress=>{
+    if (progress.message?.includes("模式")) $("mode-note").textContent=progress.message;
+  });
   state.attempts = generated.attempts;
   state.tab = "review";
   await showLayout(generated.layout, generated.review);
@@ -1666,6 +1747,12 @@ $("preview").onclick = () => run(async () => {
     (data.write_batches?.length ? "\n预计施工 " + data.write_batches.length + " 批" : "") +
     (batch ? "\n合批后预计 " + batch.ue_actors + " 个 Actor，源构件仍可编辑。" :
       replacement ? "\n预计生成 " + changes.create + " 个 Actor。" : "") +
+    (batch?.packed?.length ? "\n单 Actor 资产 " + batch.packed.length + " 件，待创建或复用 " +
+      batch.unique_packed_meshes + " 份网格，另计已入库引用。" +
+      batch.packed.slice(0,6).map(row=>"\n" + row.id + " · " + row.source_actors + " → 1 Actor · " +
+        row.mesh_components + " 个组件" + (row.material_sections ?
+          " · " + row.material_sections + " 个材质分区 · " + row.triangles + " 个三角形" : "")).join("") +
+      (batch.packed.length>6 ? "\n其余 " + (batch.packed.length-6) + " 件已计入总数。" : "") : "") +
     (batch?.actor_groups?.length ? "\n指定分组 " +
       batch.actor_groups.map(row => row.id + " " + row.source_actors + " → " + row.ue_actors).join(" · ") : "") +
     (manual ? "\n保留场景手工改动 · 移动 " + manual.moved + " · 已删除 " + manual.deleted +

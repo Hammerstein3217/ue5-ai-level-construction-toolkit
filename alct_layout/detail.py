@@ -66,7 +66,8 @@ def refine(layout, proposal, allowed):
     hosts = rows(result["structures"])
     for key, change in changes.items():
         require(key in allowed and key in hosts and eligible(hosts[key]), "请只细化指定的结构。", key)
-        require(fields(change, {"id", "components"}, {"category"}), "只允许提交构件列表和分类。", key)
+        require(fields(change, {"id", "components"}, {"category","single_actor","pivots_cm"}),
+                "近景仅可修改构件、分类和组装参数。", key)
         before = rows(hosts[key]["components"])
         after = rows(change["components"])
         require(before.keys() <= after.keys(), "必须保留原构件 ID，以维持引用。", key)
@@ -77,4 +78,7 @@ def refine(layout, proposal, allowed):
                     for f in ("shape", "location_cm", "roll_deg", "pitch_deg", "yaw_deg"))
                     for k, c in after.items()), "近景修改缺少可见构造变化。", key)
         hosts[key].update(deepcopy(change))
+        if (hosts[key]["role"]=="furniture" or hosts[key].get("pivots_cm")
+                or any(c.get("pbr") for c in after.values())):
+            hosts[key]["single_actor"]=True
     return result

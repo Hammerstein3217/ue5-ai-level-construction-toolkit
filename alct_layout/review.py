@@ -6,6 +6,7 @@ import math
 from alct.blockout import BlockoutError, digest
 from alct.geometry import stable_id
 from alct.quality import evaluate_checks, heights_at
+from alct.assets.decision import notice
 from alct.outliner import readable
 from .detail import report as detail_report
 from .model import compile_layout, component_alias, geometry, inside, inverse
@@ -410,6 +411,7 @@ def check(layout, reference_metrics=None, profile=None):
             "outline": {"structures": {s["id"]: content["objects"]["s_"+s["id"]]["outliner"]
                                        for s in layout["structures"]},
                         "regions": {r["id"]: readable(r["label"], r["id"]) for r in layout["regions"]}},
+            **({"mode_notice": notice(layout["design_choice"])} if "design_choice" in layout else {}),
             "detail": detail_report(layout), "parts": display, "source_sha256": digest(layout), "object_count": len(content["objects"]),
             **({"quality": quality} if quality else {}),
             **({"wall_junctions": junctions} if junctions else {}),

@@ -77,7 +77,7 @@ class AssetLibrary:
         return sample
 
     def generated(self, spec):
-        require(fields(spec, {"id", "label", "components"}, {"intent", "role", "category"})
+        require(fields(spec, {"id", "label", "components"}, {"intent", "role", "category", "pivots_cm", "single_actor"})
                 and ("category" not in spec or isinstance(spec["category"],str) and 0 < len(spec["category"].strip()) <= 60)
                 and identifier(spec["id"]) and not spec["id"].startswith("ue_"),
                 "ALCT 资产需要 id、label、components；ue_ 前缀用于工程资源。")
@@ -124,7 +124,7 @@ class AssetLibrary:
     @staticmethod
     def structure(asset, key, region, position):
         return {"id": key, "region": region, "location_cm": position, "library_id": asset["id"],
-                **{k: deepcopy(asset[k]) for k in ("label", "intent", "role", "components", "category") if k in asset}}
+                **{k: deepcopy(asset[k]) for k in ("label", "intent", "role", "components", "category", "single_actor", "pivots_cm") if k in asset}}
 
     def _placement(self, key, region, position):
         require(identifier(region), "请选择放置区域。")

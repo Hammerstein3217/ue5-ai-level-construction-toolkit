@@ -184,6 +184,22 @@ class PaperLayoutTest(unittest.TestCase):
                         {"kind": "road_car", "id": "test_car", "region": "approach", "location_cm": [0, 0, 0]}
                     ]})["layout"]
                     self.assertIn("front_l_tire", {row["id"] for row in updated["structures"][-1]["components"]})
+                    packed = request("/api/export-prop",{"layout":updated,"structure":"test_car"})
+                    self.assertEqual(packed["stats"]["actor_count"],1)
+                    self.assertEqual(packed["stats"]["source_parts"],36)
+                    with (patch("alct_layout.author.shutil.which", return_value="codex"),
+                          patch("alct_layout.author.ask_codex",side_effect=[
+                              dict(mode="scene",style="blockout",reason="路线测试",focus="车辆外廓"),
+                              updated["structures"][-1]])):
+                        task=request("/api/design-prop",{"brief":"背景道具","detail_level":"auto"})
+                        endpoint="/api/job/"+task["job"]
+                        deadline=monotonic()+3
+                        status=request(endpoint)
+                        while status["status"]=="running" and monotonic()<deadline:
+                            sleep(.02)
+                            status=request(endpoint)
+                    self.assertEqual(status["status"],"done",status)
+                    self.assertIn("场景模式",status["result"]["notice"])
                     with self.assertRaises(HTTPError) as caught:
                         request("/api/author", {"brief": "Sample", "detail_kits": [{"kind": "road_car"}]})
                     self.assertEqual(caught.exception.code, 400)
@@ -205,7 +221,9 @@ class PaperLayoutTest(unittest.TestCase):
                             request(endpoint, auth=auth)
                         self.assertEqual(caught.exception.code, code)
                     with (patch("alct_layout.author.shutil.which", return_value="codex"),
-                          patch("alct_layout.author.ask_codex", side_effect=[self.measured_layout(), self.audit()])):
+                          patch("alct_layout.author.ask_codex", side_effect=[
+                              dict(mode="scene",style="blockout",reason="通行验证",focus="入口"),
+                              self.measured_layout(), self.audit()])):
                         started = request("/api/author", {"brief": "Inspect the entrance", "task_profile": "interior@1",
                                                           "metrics": self.layout["metrics"]})
                         endpoint = "/api/job/" + started["job"]
@@ -353,7 +371,7 @@ class PaperLayoutTest(unittest.TestCase):
             patch("alct_layout.author.shutil.which", return_value="codex"),
             patch("alct_layout.author.subprocess.run", side_effect=fake_cli),
         ):
-            report = author("sample brief", None, self.layout["metrics"])
+            report = author("sample brief", None, self.layout["metrics"], detail_level="structured")
         self.assertEqual([row["passed"] for row in report["attempts"]], [False, True])
         self.assertIn("PORTAL_SIZE", prompts[1])
         self.assertIn('"actual": [30, 245]', prompts[1])
@@ -372,7 +390,7 @@ class PaperLayoutTest(unittest.TestCase):
         corrected["connections"][0]["wall_junctions"] = []
         with (patch("alct_layout.author.shutil.which", return_value="codex"),
               patch("alct_layout.author.ask_codex", side_effect=[draft, corrected, self.audit()]) as request):
-            result = author("Review the open approach", None, draft["metrics"], max_attempts=2)
+            result = author("Review the open approach", None, draft["metrics"], max_attempts=2, detail_level="structured")
         self.assertEqual([row["passed"] for row in result["attempts"]], [False, True])
         self.assertIn("缺少 wall_junctions", request.call_args_list[1].args[3])
 
@@ -389,7 +407,7 @@ class PaperLayoutTest(unittest.TestCase):
 
         with (patch("alct_layout.author.shutil.which", return_value="codex"),
               patch("alct_layout.author.ask_codex", side_effect=fake_author)):
-            result = author("sample brief", None, self.layout["metrics"])
+            result = author("sample brief", None, self.layout["metrics"], detail_level="structured")
         self.assertEqual([x["score"] for x in result["attempts"]], [100, 100])
         self.assertEqual([x["passed"] for x in result["attempts"]], [False, True])
         self.assertIn("Move the inlet marker into the entry sightline.", prompts[2])
@@ -401,7 +419,7 @@ class PaperLayoutTest(unittest.TestCase):
               patch("alct_layout.author.subprocess.run",
                     return_value=subprocess.CompletedProcess([], 1, "", "CLI failed")) as run):
             with self.assertRaises(BlockoutError) as caught:
-                author("Sample brief", None, self.layout["metrics"])
+                author("Sample brief", None, self.layout["metrics"], detail_level="structured")
         self.assertEqual(caught.exception.details["code"], "AI_UNAVAILABLE")
         self.assertIn("CLI failed", caught.exception.details["message"])
         run.assert_called_once()
@@ -417,7 +435,7 @@ class PaperLayoutTest(unittest.TestCase):
             with (self.subTest(profile=key), patch("alct_layout.author.shutil.which", return_value="codex"),
                   patch("alct.detail_kits.catalogue", side_effect=AssertionError("Unexpected catalog load")),
                   patch("alct_layout.author.ask_codex", side_effect=outputs) as request):
-                result = author("Inspect the entrance", None, self.layout["metrics"], max_attempts=1, task_profile=key)
+                result = author("Inspect the entrance", None, self.layout["metrics"], max_attempts=1, task_profile=key, detail_level="structured")
                 self.assertTrue(result["review"]["passed"])
                 self.assertEqual(result["layout"]["task_profile"], key)
                 self.assertEqual("city_plan" in result["review"], urban)
@@ -451,7 +469,7 @@ class PaperLayoutTest(unittest.TestCase):
               patch("alct.detail_kits.paper_structures", side_effect=AssertionError("Unexpected expansion")),
               patch("alct_layout.author.ask_codex", side_effect=[
                   self.city_plan(("junction",)), invalid, copy.deepcopy(current), self.audit()]) as request):
-            result = author("Refine the entrance", None, self.layout["metrics"], current=current, max_attempts=2)
+            result = author("Refine the entrance", None, self.layout["metrics"], current=current, max_attempts=2, detail_level="structured")
         self.assertEqual([row["passed"] for row in result["attempts"]], [False, True])
         self.assertEqual(result["attempts"][0]["stage"], "schema")
         self.assertEqual(result["layout"], current)
@@ -465,7 +483,7 @@ class PaperLayoutTest(unittest.TestCase):
         with (patch("alct_layout.author.shutil.which", return_value="codex"),
               patch("alct_layout.author.ask_codex", return_value=invented) as request):
             with self.assertRaises(BlockoutError) as caught:
-                author("Plan the public entrance", None, self.layout["metrics"], task_profile="urban-block@1")
+                author("Plan the public entrance", None, self.layout["metrics"], task_profile="urban-block@1", detail_level="structured")
         self.assertEqual(caught.exception.details["code"], "INVALID_CITY_PLAN")
         self.assertEqual(request.call_count, 2)
         self.assertIn("Correct the JSON contract", request.call_args_list[1].args[3])
@@ -475,7 +493,7 @@ class PaperLayoutTest(unittest.TestCase):
         audit = self.audit("wayfinding")
         with (patch("alct_layout.author.shutil.which", return_value="codex"),
               patch("alct_layout.author.ask_codex", side_effect=[draft, audit])):
-            result = author("sample brief", None, self.layout["metrics"], max_attempts=1)
+            result = author("sample brief", None, self.layout["metrics"], max_attempts=1, detail_level="structured")
         self.assertTrue(result["review"]["geometry_passed"])
         self.assertFalse(result["review"]["passed"])
         with TemporaryDirectory() as folder:

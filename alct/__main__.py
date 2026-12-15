@@ -177,6 +177,8 @@ def main():
     level_heightmap.add_argument("map", help="Saved /Game/... long map package name")
     level_heightmap.add_argument("--project", default=os.environ.get("ALCT_PROJECT"))
     level_heightmap.add_argument("--editor", default=os.environ.get("ALCT_EDITOR"))
+    from .assets import cli as asset_cli
+    asset_cli.parser(subcommands)
     blockout_parser(subcommands)
     geometry_parser(subcommands)
     args = parser.parse_args()
@@ -192,7 +194,7 @@ def main():
                 from .detail_kits import catalogue
 
                 data.update({
-                    "commands": ["capabilities", "geometry", "blockout", "validate", "road-bounds", "diff", "photo-prop", "detail", "heightmap"],
+                    "commands": ["capabilities", "geometry", "blockout", "validate", "road-bounds", "diff", "photo-prop", "detail", "heightmap", "asset"],
                     "detail_kits": catalogue(),
                     "heightmap": {"format": "r16 little-endian", "height_step_cm": 1,
                                   "horizontal_spacing_cm": [25, 1000], "max_vertices_per_axis": 505,
@@ -245,6 +247,8 @@ def main():
                 source = import_r16(args.file.read_bytes(), args.quads, args.origin_cm, args.cell_cm)
             result.update(ok=True, data={**report,"heightfield": source, "terrain_create": {
                 "op": "terrain.create", **{key: value for key, value in source.items() if key != "patches"}}})
+        elif args.command == "asset":
+            result.update(ok=True, data=asset_cli.run(args))
         elif args.command == "photo-prop":
             from .photo_prop import build
 

@@ -5,6 +5,7 @@ from itertools import product
 import math
 import re
 
+from alct.assets.decision import valid as valid_decision
 from alct.blockout import BlockoutError, bounded, digest, fields, vector
 from alct.geometry import blank, compiled, stable_id
 from alct.quality import validate_checks
@@ -67,9 +68,12 @@ def validate(layout):
     require(fields(layout, {"schema_version", "id", "title", "intent", "source", "metrics",
                             "regions", "connections", "routes", "structures"},
                    {"assumptions", "target_seconds", "building_access", "heightfield", "terrain_recipe",
-                    "ue_build_profile", "ue_actor_groups", "quality_checks", "task_profile"}),
+                    "ue_build_profile", "ue_actor_groups", "quality_checks", "task_profile", "design_choice"}),
             "布局字段不完整或含未知字段。")
     require(layout["schema_version"] == "1.0" and identifier(layout["id"]), "布局需要 schema_version 1.0 和有效 ID。")
+    if "design_choice" in layout:
+        require(valid_decision(layout["design_choice"]) and not (layout["design_choice"]["style"]=="pbr" and
+                layout["design_choice"]["mode"]!="asset"), "场景风格和精度配置不匹配。")
     if "task_profile" in layout:
         get_task_profile(layout["task_profile"])
     require(all(text(layout[key], 4000) for key in ("title", "intent", "source")), "请填写标题、设计意图和资料来源。")
@@ -121,17 +125,29 @@ def validate(layout):
                 and bounded(route["dwell_seconds"], 0, 36000), "路线需要有效连接列表和停留时长。", key)
     structures = rows(layout["structures"])
     for key, structure in structures.items():
-        require(fields(structure, {"id", "region", "label", "intent", "role", "location_cm", "components"}, POSE | {"library_id", "category"})
+        require(fields(structure, {"id", "region", "label", "intent", "role", "location_cm", "components"}, POSE | {"library_id", "category", "single_actor", "pivots_cm"})
                 and ("category" not in structure or text(structure["category"], 60))
                 and ("library_id" not in structure or identifier(structure["library_id"]))
                 and structure["region"] in regions and text(structure["label"], 120) and text(structure["intent"])
                 and structure["role"] in ROLES and pose(structure), "结构需要区域、角色、意图和位姿。", key)
+        pivots = structure.get("pivots_cm", {})
+        require(type(structure.get("single_actor",False)) is bool and isinstance(pivots,dict)
+                and len(pivots)<=32 and all(identifier(k) and k!="body" and vector(v,3,-LIMIT,LIMIT)
+                                           for k,v in pivots.items()), "单 Actor 配置或活动部件轴心无效。",key)
         for component_id, component in rows(structure["components"]).items():
-            require(fields(component, {"id", "label", "location_cm", "shape"}, POSE | APPEARANCE | {"size_hint_cm", "bounds_hint_cm", "part"})
+            require(fields(component, {"id", "label", "location_cm", "shape"}, POSE | APPEARANCE | {"size_hint_cm", "bounds_hint_cm", "part", "joint", "pbr"})
                     and ("part" not in component or text(component["part"], 48))
                     and text(component["label"], 160) and pose(component)
                     and isinstance(component["shape"], dict) and isinstance(component["shape"].get("kind"), str),
                     "组件需要名称、位姿及 ALCT 形状对象。", f"{key}/{component_id}")
+            if "joint" in component:
+                require(identifier(component["joint"]) and component["joint"] in pivots,
+                        "活动部件必须引用已声明的局部轴心。", component_id)
+            if "pbr" in component:
+                pbr = component["pbr"]
+                require(fields(pbr,set(),{"rough","metal","coat","emission"}) and pbr
+                        and all(bounded(v,0,1) for v in pbr.values()) and "material_path" not in component,
+                        "PBR 通道需在 0 到 1 之间，不能同时指定工程材质。", component_id)
             if "bounds_hint_cm" in component:
                 box = component["bounds_hint_cm"]
                 require(component["shape"]["kind"] == "asset" and isinstance(box, list) and len(box) == 2
@@ -139,6 +155,11 @@ def validate(layout):
                         "资产需要有效的局部包围盒。", component_id)
             require("size_hint_cm" not in component or vector(component["size_hint_cm"], 3, 1, LIMIT),
                     "静态资产的预览尺寸无效。", f"{key}/{component_id}")
+        if pivots or any(c.get("pbr") for c in structure["components"]):
+            require(structure.get("single_actor") and all(c["shape"]["kind"] not in {"asset","anchor"}
+                    for c in structure["components"]), "轴心或 PBR 参数需要可打包的单 Actor 几何。",key)
+            require(any("joint" not in c for c in structure["components"]),
+                    "请保留至少一个固定在主体上的构件。",key)
     building_contract(layout, regions, connections, require)
     require(layout.get("ue_build_profile", "auto") in {"auto", "individual", "clustered"},
             "UE 构建方式必须为 auto、individual 或 clustered。")

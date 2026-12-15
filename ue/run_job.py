@@ -165,6 +165,8 @@ def mesh_class(obj):
 def mesh_component(actor):
     if isinstance(actor, u.DynamicMeshActor):
         return solid_mesh.render_component(actor) or actor.get_dynamic_mesh_component()
+    if isinstance(actor,u.StaticMeshActor):
+        return actor.static_mesh_component
     return actor.get_component_by_class(u.MeshComponent)
 
 
@@ -174,6 +176,7 @@ def preflight_assets(plan):
         references = []
         if obj["shape"]["kind"] == "asset":
             references.append((obj["shape"]["path"], u.StaticMesh, "Static Mesh"))
+            references.extend((part["path"],u.StaticMesh,"Static Mesh") for part in obj["shape"].get("pieces",[]))
         if "material_path" in obj:
             references.append((obj["material_path"], u.MaterialInterface, "material"))
         for path, asset_class, name in references:
@@ -261,6 +264,8 @@ def build_actor(actor, obj, assets, plan_id):
     if shape["kind"] == "asset":
         component = actor.static_mesh_component
         component.set_static_mesh(assets[shape["path"]])
+        from assembly_asset import install
+        install(actor,shape,assets)
         if path:
             component.set_material(0, assets[path])
         component.set_collision_profile_name("BlockAll")
@@ -435,6 +440,8 @@ def check_world(world, plan, terrain=None, workspace=False, package=None, record
                 mesh and mesh.get_path_name().split(".")[0] == obj["shape"]["path"],
                 "ASSET_MISMATCH", obj["label"], ident,
             )
+            from assembly_asset import verify as verify_pieces
+            verify_pieces(actor,obj["shape"])
             asset_count += 1
         if material_path(obj):
             material = mesh_component(actor).get_material(0)
@@ -792,11 +799,16 @@ def inspect_world(world, job):
         document = geometry_owner(actor)
         if document:
             item["geometry_document"] = document
-        meshes = set()
+        meshes, materials = set(),set()
         for component in actor.get_components_by_class(u.StaticMeshComponent):
             mesh = component.get_editor_property("static_mesh")
             if mesh:
                 meshes.add(mesh.get_path_name().split(".")[0])
+                for material in component.get_materials():
+                    if material:
+                        materials.add(material.get_path_name().split(".")[0])
+        if materials:
+            item["materials"] = sorted(materials)[:8]
         if meshes:
             item["static_meshes"] = sorted(meshes)[:4]
             item["static_mesh_count"] = len(meshes)
@@ -840,6 +852,9 @@ def dispatch(job):
     if action == "library_mesh":
         from library_mesh import read_static_mesh
         return read_static_mesh(job["path"])
+    if action == "bake_assemblies":
+        from assembly_asset import bake
+        return bake(job["meshes"])
     if action == "photo_bake":
         from photo_asset import bake_photo_asset
 
