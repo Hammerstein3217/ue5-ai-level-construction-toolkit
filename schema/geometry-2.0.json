@@ -24,8 +24,28 @@
     "shape": {
       "oneOf": [
         {"$ref": "blockout-1.0.json#/properties/objects/items/properties/shape"},
+        {"$ref": "#/$defs/revolve"}, {"$ref": "#/$defs/frame"},
         {"$ref": "#/$defs/tube"}, {"$ref": "#/$defs/sdf"}, {"$ref": "#/$defs/deform"}
       ]
+    },
+    "profile": {
+      "type": "array", "minItems": 3, "maxItems": 192,
+      "items": {"type": "array", "minItems": 2, "maxItems": 2,
+        "prefixItems": [{"type": "number", "minimum": 0, "maximum": 100000}, {"type": "number", "minimum": -100000, "maximum": 100000}]}
+    },
+    "revolve": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "profile_cm"],
+      "properties": {
+        "kind": {"const": "revolve"}, "profile_cm": {"$ref": "#/$defs/profile"},
+        "sides": {"type": "integer", "minimum": 8, "maximum": 96, "default": 48}
+      }
+    },
+    "frame": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "size_cm", "profile_cm"],
+      "properties": {
+        "kind": {"const": "section_frame"}, "profile_cm": {"$ref": "#/$defs/profile"},
+        "size_cm": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0.2, "maximum": 100000}}
+      }
     },
     "tube": {
       "type": "object", "additionalProperties": false,
@@ -91,6 +111,7 @@
         "yaw_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
         "pitch_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
         "roll_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
+        "outliner": {"anyOf": [{"$ref": "blockout-1.0.json#/$defs/outliner"}, {"type": "null"}]},
         "parent": {"anyOf": [{"$ref": "#/$defs/alias"}, {"type": "null"}]},
         "material_path": {"anyOf": [{"$ref": "#/$defs/asset"}, {"type": "null"}]},
         "color_hex": {"anyOf": [{"$ref": "blockout-1.0.json#/$defs/color"}, {"type": "null"}]}
@@ -145,6 +166,7 @@
             "yaw_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
             "pitch_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
             "roll_deg": {"anyOf": [{"$ref": "#/$defs/angle"}, {"type": "null"}]},
+            "outliner": {"anyOf": [{"$ref": "blockout-1.0.json#/$defs/outliner"}, {"type": "null"}]},
             "parent": {"anyOf": [{"$ref": "#/$defs/alias"}, {"type": "null"}]},
             "material_path": {"anyOf": [{"$ref": "#/$defs/asset"}, {"type": "null"}]},
             "color_hex": {"anyOf": [{"$ref": "blockout-1.0.json#/$defs/color"}, {"type": "null"}]}

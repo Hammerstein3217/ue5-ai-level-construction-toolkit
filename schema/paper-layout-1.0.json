@@ -142,6 +142,7 @@
       "properties": {
         "id": {"$ref": "#/$defs/id"}, "region": {"$ref": "#/$defs/id"},
         "label": {"$ref": "#/$defs/text"}, "intent": {"$ref": "#/$defs/text"},
+        "category": {"type": "string", "minLength": 1, "maxLength": 60},
         "role": {"enum": ["floor", "wall", "roof", "structure", "furniture", "landmark", "socket", "ramp", "stairs"]},
         "location_cm": {"$ref": "#/$defs/position"}, "yaw_deg": {"$ref": "#/$defs/angle"},
         "pitch_deg": {"$ref": "#/$defs/angle"}, "roll_deg": {"$ref": "#/$defs/angle"}, "library_id": {"$ref":"#/$defs/id"},
@@ -155,6 +156,7 @@
       "properties": {
         "id": {"$ref": "#/$defs/id"}, "label": {"$ref": "#/$defs/text"}, "location_cm": {"$ref": "#/$defs/position"},
         "yaw_deg": {"$ref": "#/$defs/angle"}, "pitch_deg": {"$ref": "#/$defs/angle"}, "roll_deg": {"$ref": "#/$defs/angle"},
+        "part": {"type": "string", "minLength": 1, "maxLength": 48},
         "shape": {"$ref": "geometry-2.0.json#/$defs/shape"},
         "material_path": {"type": "string"},
         "color_hex": {"$ref": "blockout-1.0.json#/$defs/color"},

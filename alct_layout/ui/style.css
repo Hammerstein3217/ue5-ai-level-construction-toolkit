@@ -154,3 +154,8 @@ dialog input,dialog select{margin-bottom:9px}
 
 #open-assets{width:100%;margin-top:7px}
 .issues div.issue{border:1px solid #3c4d4e;border-radius:4px;padding:8px;font-size:12px}.issue[title]{cursor:pointer}
+
+.name-editor { margin: 12px 0; }
+.name-editor summary { cursor: pointer; font-weight: 600; }
+.name-editor label, .name-editor input { display: block; width: 100%; margin: 6px 0; }
+.name-editor input { box-sizing: border-box; }

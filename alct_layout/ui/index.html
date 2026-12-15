@@ -28,6 +28,12 @@
         <div class="section-title"><h2>输入与生成</h2><button class="link" id="demo">载入示例</button></div>
         <label for="task-profile">任务配置</label>
         <select id="task-profile" disabled></select>
+        <label for="detail-level">构造精度</label>
+        <select id="detail-level">
+          <option value="study">体块推敲 · 尺度与路线</option>
+          <option value="structured" selected>结构细化 · 分件与构造</option>
+          <option value="hero">近景精制 · 追加局部生成</option>
+        </select>
         <label for="brief">关卡需求</label>
         <textarea id="brief" rows="5" placeholder="输入关卡描述、故事背景、区域与连接要求…"></textarea>
         <label class="upload" for="reference"><span aria-hidden="true">↑</span><span id="file-label">添加气泡图或纸面白盒</span></label>
@@ -63,7 +69,7 @@
         <svg id="map-labels" aria-label="区域标签"></svg>
         <div id="box-outline" hidden></div>
         <div class="view-caption">三维视口</div>
-        <div class="legend"><label><input id="route-overlay" type="checkbox" checked>显示动线</label><span data-route-key><i class="main-key"></i>主线</span><span data-route-key><i class="branch-key"></i>回环／支路</span><label><input id="shell" type="checkbox">完整外壳</label></div>
+        <div class="legend"><label><input id="route-overlay" type="checkbox" checked>显示动线</label><span data-route-key><i class="main-key"></i>主线</span><span data-route-key><i class="branch-key"></i>回环／支路</span><label><input id="lines" type="checkbox" checked>轮廓与网格</label><label><input id="shell" type="checkbox">完整外壳</label></div>
         <div class="map-scale" id="scale"></div>
       </div>
       <div id="box-tools" hidden>

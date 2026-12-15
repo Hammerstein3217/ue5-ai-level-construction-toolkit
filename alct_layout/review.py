@@ -5,7 +5,9 @@ import math
 
 from alct.blockout import BlockoutError, digest
 from alct.geometry import stable_id
-from alct.quality import evaluate_checks
+from alct.quality import evaluate_checks, heights_at
+from alct.outliner import readable
+from .detail import report as detail_report
 from .model import compile_layout, component_alias, geometry, inside, inverse
 
 
@@ -40,6 +42,15 @@ def contains(point, component):
         return not any(polygon_contains(local, h["outline_cm"])
                        and (local[2] <= h["depth_cm"] if h["side"] == "start" else local[2] >= top-h["depth_cm"])
                        for h in shape.get("recesses", []))
+    if shape["kind"] in {"revolve", "section_frame"}:
+        x, y, z = local
+        if shape["kind"] == "section_frame":
+            w, h = shape["size_cm"]
+            offset = min(w/2-abs(x), h/2-abs(y))
+        else:
+            turn = math.tau / shape.get("sides", 48)
+            offset = math.hypot(x,y)*math.cos(math.atan2(y,x) % turn - turn/2)/math.cos(turn/2)
+        return polygon_contains((offset,z), shape["profile_cm"])
     if shape["kind"] == "sphere":
         return math.hypot(*local) < shape["radius_cm"]
     if shape["kind"] == "torus":
@@ -52,6 +63,18 @@ def contains(point, component):
 
 def supported(point, floors, step, terrain=None, exact=False):
     for floor in floors:
+        if floor["kind"] in {"section_frame", "revolve"}:
+            if floor["z"][0]-step <= point[2] <= floor["z"][1]+step:
+                if "_faces" not in floor:
+                    from alct.evaluator import evaluate
+                    from .model import transform
+                    mesh = evaluate(floor["shape"])
+                    vertices = [transform(v, floor["basis"], floor["position"]) for v in mesh["vertices_cm"]]
+                    floor["_faces"] = [[vertices[i] for i in tri] for tri in mesh["triangles"]]
+                hits = heights_at(floor["_faces"], *point[:2])
+                if hits and abs(hits[-1]-point[2]) <= step:
+                    return True
+            continue
         if (exact and floor["kind"] in {"extrusion", "box", "stairs"}) or (
             floor["kind"] == "extrusion" and floor["shape"].get("holes_cm")
         ):
@@ -380,11 +403,14 @@ def check(layout, reference_metrics=None, profile=None):
                                        for row in issues if row["category"] == key))
               for key, weight in WEIGHTS.items()}
     score = sum(scores.values())
-    display = [{key: value for key, value in part.items() if key not in {"shape", "basis", "bounds", "z"}}
+    display = [{key: value for key, value in part.items() if key not in {"shape", "basis", "bounds", "z", "_faces"}}
                for part in parts]
     return {"passed": score >= PASS_SCORE and all(row["severity"] != "error" for row in issues), "score": score,
             "threshold": PASS_SCORE, "scores": scores, "weights": WEIGHTS, "issues": issues, "routes": routes,
-            "parts": display, "source_sha256": digest(layout), "object_count": len(content["objects"]),
+            "outline": {"structures": {s["id"]: content["objects"]["s_"+s["id"]]["outliner"]
+                                       for s in layout["structures"]},
+                        "regions": {r["id"]: readable(r["label"], r["id"]) for r in layout["regions"]}},
+            "detail": detail_report(layout), "parts": display, "source_sha256": digest(layout), "object_count": len(content["objects"]),
             **({"quality": quality} if quality else {}),
             **({"wall_junctions": junctions} if junctions else {}),
             "runtime": {"状态": "未验证", "说明": "纸面轮廓和净空使用几何抽样。引擎里的实际角色跑图须单独验证。"}}

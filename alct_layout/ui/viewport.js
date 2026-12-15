@@ -320,8 +320,9 @@ class AlctViewport {
     this.planes=viewPlanes(cam);
     this.onScreen=shown.filter(entry=>inFrustum(entry,this.planes)).map(entry=>entry.part);
     const entries=this.onScreen.map(part=>({part,mesh:this.meshes.get(part.mesh),color:options.color(part)}));
-    if(this.renderer) this.drawGL(cam,w,h,grid,entries);
-    else this.drawCanvas(cam,pixel,grid,entries);
+    const lines = options.lines !== false;
+    if(this.renderer) this.drawGL(cam,w,h,lines ? grid : [],entries,lines);
+    else this.drawCanvas(cam,pixel,lines ? grid : [],entries,lines);
     return cam;
   }
 
@@ -348,13 +349,14 @@ class AlctViewport {
     return {key,shell:options.shell,spans,shown,grid};
   }
 
-  drawGL(cam,w,h,grid,entries) {
+  drawGL(cam,w,h,grid,entries,lines=true) {
     const gpu=this.renderer;
     gpu.begin(cam,w,h);
     gpu.stream(grid,rgb("#b5bfbe"),true);
     for (const {part,mesh,color} of entries) {
       gpu.draw(part,mesh.solid,color,1,false);
     }
+    if (!lines) return;
     for (const {part,mesh,color} of entries) {
       if (part.role === "terrain") continue;
       const edge=blend(color,rgb("#182328"),.83);
@@ -362,7 +364,7 @@ class AlctViewport {
     }
   }
 
-  drawCanvas(cam,pixel,grid,entries) {
+  drawCanvas(cam,pixel,grid,entries,lines=true) {
     const ctx=this.context;
     ctx.setTransform(pixel,0,0,pixel,0,0);
     ctx.fillStyle="#e0e6e3";
@@ -395,7 +397,7 @@ class AlctViewport {
     const depth=tri=>tri.points.reduce((sum,p)=>sum+p[2],0)/tri.points.length;
     for(const tri of tris.sort((a,b)=>depth(a)-depth(b))) {
       draw(tri.points,tri.color,false);
-      if (tri.clipped) continue;
+      if (!lines || tri.clipped) continue;
       for (let i=0;i<3;i++) {
         const key=[tri.ids[i],tri.ids[(i+1)%3]].sort((a,b)=>a-b).join(",");
         if (tri.mesh.creaseKeys.has(key)) draw([tri.points[i],tri.points[(i+1)%3]],"#38413f",true);

@@ -84,6 +84,7 @@ function refreshActions() {
   $("open-draft").disabled = state.busy || !state.key;
   $("open-level").disabled = state.busy || !state.key;
   $("task-profile").disabled = state.busy || !state.defaultTaskProfile;
+  $("detail-level").disabled = state.busy;
   $("author").disabled = $("task-profile").disabled;
   $("load-draft").disabled = state.busy || !$("draft-select").value;
   $("revise").disabled = state.busy || !state.layout;
@@ -98,6 +99,12 @@ function refreshActions() {
   $("build").disabled = state.busy || !state.approval || !$("target-confirm").checked;
   for (const id of ["target-mode", "target", "target-confirm"]) $(id).disabled = state.busy;
   $("build-close").disabled = state.building;
+  if (state.offline) {
+    for (const id of ["open-level","open-build","probe","terrain-read-level","asset-add","preview","build"]) {
+      $(id).disabled = true;
+      $(id).title = "需要连接 UE 工程";
+    }
+  }
 }
 
 $("open-module").onclick = () => { if (state.layout && !state.busy) $("module-file").click(); };
@@ -443,7 +450,7 @@ function renderMap() {
   document.querySelector(".view-caption").textContent = state.plan && visibleRegions && state.levelFocus!==null
     ? "楼层平面 · 右键拖动平移" : "按住右键 · WASD 移动 · Q 降 E 升 · 滚轮调速 "+Number(flySpeed.toFixed(2))+"×";
   const camera = state.viewport.render(state.layout, v, {
-    shell: $("shell").checked,
+    shell: $("shell").checked, lines: $("lines").checked,
     visibleStructures,focusKey:building ? building.id+"/"+state.levelFocus : "all",
     plan: Boolean(building && state.levelFocus !== null && state.plan),
     color(part) {
@@ -541,7 +548,9 @@ function renderMap() {
 const regionRows=new Map(), structureRows=new Map();
 function appendStructureRow(group,structure) {
   const selected=state.choice.structure===structure.id;
-  const item=button(structure.label,()=>choose(structure.region,structure.id,structure.components[0].id),
+  const display = state.review?.outline?.structures?.[structure.id];
+  const prefix = display?.folders[2] || structure.category || roleNames[structure.role];
+  const item=button(prefix+" · "+(display?.label || structure.label),()=>choose(structure.region,structure.id,structure.components[0].id),
     "structure-row"+(selected ? " selected" : ""));
   structureRows.set(structure.id,item);
   group.append(item);
@@ -554,7 +563,7 @@ function renderLeft() {
   list.replaceChildren();
   state.layout.regions.forEach((region, index) => {
     const group = element("div", undefined, "region-group");
-    const row = button(region.label, () => choose(region.id), "region-row" +
+    const row = button(state.review?.outline?.regions?.[region.id] || region.label, () => choose(region.id), "region-row" +
       (state.choice.region === region.id ? " selected" : ""));
     const swatch = element("span", undefined, "swatch");
     swatch.style.background = palette[index % palette.length];
@@ -725,6 +734,39 @@ document.addEventListener("keydown",event=>{
   }
 });
 
+function editNames(panel, region, selected, source) {
+  const box = element("details", undefined, "name-editor");
+  box.append(element("summary", "编辑大纲名称和分类"));
+  const fields = [
+    [region,"label","区域名",240], [selected,"category","分类（留空使用结构角色）",60],
+    [selected,"label","结构名",120]
+  ];
+  if (source) fields.push([source,"part","部位（相同名称归为一组）",48], [source,"label","构件名",160]);
+  const inputs = fields.map(([obj,key,caption,limit]) => {
+    const label = element("label",caption);
+    const input = element("input");
+    input.type = "text"; input.maxLength = limit; input.value = obj[key] || "";
+    input.required = key==="label";
+    label.append(input); box.append(label);
+    return input;
+  });
+  box.append(button("应用名称", () => run(async () => {
+    const next = structuredClone(state.layout);
+    const owner = next.structures.find(s=>s.id===selected.id);
+    const item = owner.components.find(c=>c.id===source?.id);
+    const targets = [next.regions.find(r=>r.id===region.id),owner,owner,item,item];
+    fields.forEach(([,key],i) => {
+      const value = inputs[i].value.trim();
+      if (inputs[i].required && !value) throw new Error("名称不能为空。");
+      if (value) targets[i][key] = value;
+      else delete targets[i][key];
+    });
+    await showLayout(next,null,true);
+    status("大纲已更新。原始结构和构件 ID 保持不变。");
+  })));
+  panel.append(box);
+}
+
 function renderInspect() {
   const panel = $("inspect");
   panel.replaceChildren();
@@ -734,14 +776,16 @@ function renderInspect() {
   if (!selected) {
     if (!region) { panel.append(element("p", "在三维预览中选取区域或构件。")); return; }
     const [x0,y0,x1,y1] = region.bounds_cm;
-    panel.append(element("h2", region.label), element("h3", "空间功能"), element("p", region.function),
+    panel.append(element("h2", state.review.outline?.regions?.[region.id] || region.label), element("h3", "空间功能"), element("p", region.function),
       element("h3", "范围"), element("p", (x1-x0)/100 + " × " + (y1-y0)/100 + " m"),
       element("p", "地面标高 " + region.floor_z_cm + " cm"));
     if (region.landmark) panel.append(element("h3", "地标"), element("p", region.landmark));
     if (region.open_space_reason) panel.append(element("h3", "留白意图"), element("p", region.open_space_reason));
     return;
   }
-  panel.append(element("h2", selected.label), element("p", region.label + "／" + roleNames[selected.role]));
+  const display = state.review.outline?.structures?.[selected.id];
+  panel.append(element("h2", display?.label || selected.label),
+    element("p", display?.folders.join(" ／ ") || region.label + "／" + roleNames[selected.role]));
   panel.append(element("h3", "设计意图"), element("p", selected.intent));
   if (selected.library_id) {
     const tools=element("div",undefined,"pair");
@@ -780,16 +824,40 @@ function renderInspect() {
     angles.forEach((axis,i)=>pose[axis]=Number(edits[i+3].value));
     applyInstancePose(selected,pose);
   }));
-  panel.append(element("h3", "组件"));
+  const source = selected.components.find(c => c.id === state.choice.component);
+  const parts = new Map(state.review.parts.filter(p=>p.structure===selected.id).map(p=>[p.component,p]));
+  const part = parts.get(state.choice.component);
+  editNames(panel, region, selected, source);
+  const detail = state.review.detail?.find(row=>row.id===selected.id);
+  if (detail) {
+    for (const note of detail.notes) panel.append(element("p",note));
+    panel.append(button(detail.instance ? "AI 仅细化此实例" : "AI 仅细化此结构", () => run(async () => {
+      const data = await authorInputs(true);
+      const result = await job("/api/refine", {...data,structure:selected.id});
+      await showLayout(result.layout,result.review,true);
+      state.attempts = [];
+      clearDraftLink();
+      status("已细化选中结构，整图纸面复查通过。请确认近景和装配关系。");
+    })));
+  }
+  panel.append(element("h3", "组件 · " + selected.components.length));
   const entries = element("div", undefined, "stack");
+  const groups = new Map();
   for (const component of selected.components) {
-    entries.append(button(component.label + "  ·  " + component.shape.kind,
+    const name = parts.get(component.id)?.outliner;
+    const group = name ? name.folders[4] || "未分组" : component.part || "未分组";
+    if (!groups.has(group)) groups.set(group,[]);
+    const title = name?.label || component.label;
+    const caption = title.startsWith(group+" · ") ? title.slice(group.length+3) : title;
+    groups.get(group).push(button(caption + "  ·  " + component.shape.kind,
       () => choose(region.id, selected.id, component.id), "component-btn" +
       (state.choice.component === component.id ? " on" : "")));
   }
+  for (const [group,items] of groups) {
+    if (group!=="未分组" || groups.size>1) entries.append(element("strong",group+" · "+items.length));
+    entries.append(...items);
+  }
   panel.append(entries);
-  const part = state.review.parts.find(p => p.structure === selected.id && p.component === state.choice.component);
-  const source = selected.components.find(c => c.id === state.choice.component);
   if (part && source) {
     if (source.shape.kind === "asset") panel.append(element("p", "预览显示静态资产的尺寸代理。"));
     if (source.shape.kind !== "anchor") {
@@ -1251,6 +1319,7 @@ $("zoom-in").onclick=()=>zoom(1.25);
 $("zoom-out").onclick=()=>zoom(.8);
 $("zoom").onclick=()=>{state.view=defaultView();renderMap();};
 $("shell").onchange = renderMap;
+$("lines").onchange = renderMap;
 $("route-overlay").onchange = renderMap;
 $("inspect-tab").onclick = () => { state.tab = "inspect"; render(); };
 $("review-tab").onclick = () => { state.tab = "review"; render(); };
@@ -1472,8 +1541,8 @@ async function authorInputs(revision) {
       });
     }
   }
-  return {brief, attachment, metrics:state.metrics,
-    task_profile:$("task-profile").value,
+  return {brief, attachment, metrics:state.metrics || (revision ? state.layout?.metrics : null),
+    task_profile:$("task-profile").value, detail_level:$("detail-level").value,
     current:revision ? state.layout : null};
 }
 
@@ -1681,7 +1750,8 @@ $("last-result").onclick = () => {
       option.value = id;
       return option;
     }));
-    $("project").textContent = "UE · " + initial.project;
+    state.offline = initial.offline;
+    $("project").textContent = (state.offline ? "离线 · " : "UE · ") + initial.project;
     $("pawn").value = initial.pawn_path;
     const draftId = new URLSearchParams(location.search).get("draft");
     if (draftId !== null) {

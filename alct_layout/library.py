@@ -7,6 +7,7 @@ from threading import RLock
 
 from alct.blockout import ASSET_PATH, BlockoutError, digest, fields, vector
 from alct.editor import read_path, write_json
+from alct.outliner import readable
 from .model import LIMIT, compile_layout, geometry, identifier, require
 
 
@@ -31,7 +32,8 @@ class AssetLibrary:
                 if not row or row["version"] != version:
                     spec = read_path(path)
                     row = {k: spec[k] for k in ("id", "label", "source")}
-                    row.update(category=spec.get("category") or ("工程网格" if spec["source"]=="project" else "通用道具"),
+                    row["label"] = readable(row["label"], spec["id"].replace("_", " "))
+                    row.update(category=readable(spec.get("category", ""), "工程网格" if spec["source"]=="project" else "通用道具"),
                                parts=len(spec["components"]), version=version)
                     self._catalog[path.stem] = row
                 items.append(row)
@@ -122,7 +124,7 @@ class AssetLibrary:
     @staticmethod
     def structure(asset, key, region, position):
         return {"id": key, "region": region, "location_cm": position, "library_id": asset["id"],
-                **{k: deepcopy(asset[k]) for k in ("label", "intent", "role", "components")}}
+                **{k: deepcopy(asset[k]) for k in ("label", "intent", "role", "components", "category") if k in asset}}
 
     def _placement(self, key, region, position):
         require(identifier(region), "请选择放置区域。")

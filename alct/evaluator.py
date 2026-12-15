@@ -3,11 +3,11 @@
 import math
 from itertools import product
 
-from .blockout import BlockoutError, bounded, fields, vector
+from .blockout import BlockoutError, bounded, check_outline, fields, vector
 from .mesh_data import valid_shell
 
 
-KINDS = {"tube_sweep", "sdf", "radial_deform"}
+KINDS = {"section_frame", "revolve", "tube_sweep", "sdf", "radial_deform"}
 ENGINE_VERSION = 1
 
 
@@ -244,7 +244,61 @@ def deform(shape):
     return deformed
 
 
+def profile_solid(shape):
+    """Sweep a simple closed cross-section around a rectangle or the Z axis."""
+    frame = shape["kind"] == "section_frame"
+    required = {"kind", "profile_cm"} | ({"size_cm"} if frame else set())
+    if not fields(shape, required, () if frame else {"sides"}) or not check_outline(shape["profile_cm"]):
+        fail("Expected a closed simple profile_cm polygon without a repeated endpoint.")
+    profile = shape["profile_cm"]
+    if any(r < 0 for r, _ in profile):
+        fail("Inset or radius may not be negative.")
+    if frame:
+        size = shape["size_cm"]
+        if not vector(size, 2, .2, 100000) or max(r for r, _ in profile) > min(size)/2-.05:
+            fail("The profile must leave an opening inside size_cm.")
+        sides = 4
+    else:
+        sides = shape.get("sides", 48)
+        if type(sides) is not int or not 8 <= sides <= 96:
+            fail("Use 8 to 96 sides for a revolved profile.")
+        poles = [i for i, (r, _) in enumerate(profile) if r == 0]
+        if poles and (len(poles) != 2 or poles[1]-poles[0] not in (1, len(profile)-1)):
+            fail("A solid profile must touch the axis along one edge, or stay entirely clear.")
+        if (len(profile)-len(poles))*sides + len(poles) > 8192:
+            fail("Reduce profile points or revolution sides.", "BUDGET_EXCEEDED")
+    signed = math.fsum(r*z2-r2*z for (r,z),(r2,z2) in zip(profile, profile[1:]+profile[:1]))
+    if (signed > 0) == frame:  # inset increases inward, radius increases outward
+        profile = profile[::-1]
+    vertices, rings, triangles = [], [], []
+    for r, z in profile:
+        start = len(vertices)
+        if frame:
+            x, y = (a/2-r for a in size)
+            vertices.extend([(-x,-y,z), (x,-y,z), (x,y,z), (-x,y,z)])
+        elif r == 0:
+            vertices.append((0,0,z))
+        else:
+            vertices.extend((r*math.cos(math.tau*i/sides), r*math.sin(math.tau*i/sides), z)
+                            for i in range(sides))
+        rings.append(list(range(start, len(vertices))))
+    for lower, upper in zip(rings, rings[1:]+rings[:1]):
+        for i in range(sides):
+            a, b = lower[i % len(lower)], lower[(i+1) % len(lower)]
+            c, d = upper[(i+1) % len(upper)], upper[i % len(upper)]
+            if a != b:
+                triangles.append([a,b,c])
+            if c != d:
+                triangles.append([a,c,d])
+    result = mesh(vertices, triangles)
+    if not frame:
+        result["normal_angle_deg"] = 36
+    return result
+
+
 def evaluate(shape):
+    if shape["kind"] in {"section_frame", "revolve"}:
+        return profile_solid(shape)
     if shape["kind"] == "tube_sweep":
         return tube(shape)
     if shape["kind"] == "sdf":

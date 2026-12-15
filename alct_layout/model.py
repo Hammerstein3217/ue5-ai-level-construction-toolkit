@@ -1,5 +1,6 @@
 """Paper Layout source format and deterministic ALCT snapshot compiler."""
 
+from collections import Counter
 from itertools import product
 import math
 import re
@@ -11,6 +12,7 @@ from alct.transform import axes, inverse, transform
 
 from .design import CLEARANCE_USES
 from .graybox import building_contract, terrain_source
+from .naming import component_name, structure_names
 from .task_profiles import get_task_profile
 from .wall_junctions import fitted_structures
 
@@ -119,12 +121,14 @@ def validate(layout):
                 and bounded(route["dwell_seconds"], 0, 36000), "路线需要有效连接列表和停留时长。", key)
     structures = rows(layout["structures"])
     for key, structure in structures.items():
-        require(fields(structure, {"id", "region", "label", "intent", "role", "location_cm", "components"}, POSE | {"library_id"})
+        require(fields(structure, {"id", "region", "label", "intent", "role", "location_cm", "components"}, POSE | {"library_id", "category"})
+                and ("category" not in structure or text(structure["category"], 60))
                 and ("library_id" not in structure or identifier(structure["library_id"]))
                 and structure["region"] in regions and text(structure["label"], 120) and text(structure["intent"])
                 and structure["role"] in ROLES and pose(structure), "结构需要区域、角色、意图和位姿。", key)
         for component_id, component in rows(structure["components"]).items():
-            require(fields(component, {"id", "label", "location_cm", "shape"}, POSE | APPEARANCE | {"size_hint_cm", "bounds_hint_cm"})
+            require(fields(component, {"id", "label", "location_cm", "shape"}, POSE | APPEARANCE | {"size_hint_cm", "bounds_hint_cm", "part"})
+                    and ("part" not in component or text(component["part"], 48))
                     and text(component["label"], 160) and pose(component)
                     and isinstance(component["shape"], dict) and isinstance(component["shape"].get("kind"), str),
                     "组件需要名称、位姿及 ALCT 形状对象。", f"{key}/{component_id}")
@@ -168,9 +172,10 @@ def compile_layout(layout, revision=1):
     content = blank()
     definitions, objects = content["definitions"], content["objects"]
     definitions["anchor"] = {"kind": "anchor"}
-    for structure in structures:
+    for structure, display in structure_names(layout, structures):
+        counts = Counter()
         group = "s_" + structure["id"]
-        objects[group] = {"uuid": stable_id(document, group), "definition": "anchor",
+        objects[group] = {"uuid": stable_id(document, group), "definition": "anchor", "outliner": display,
                           "location_cm": structure["location_cm"], "yaw_deg": structure.get("yaw_deg", 0),
                           **{k: structure[k] for k in ("pitch_deg", "roll_deg") if k in structure}}
         for part in structure["components"]:
@@ -178,6 +183,8 @@ def compile_layout(layout, revision=1):
             definition = "g_" + digest(part["shape"])[:24]
             definitions[definition] = part["shape"]
             objects[name] = {"uuid": stable_id(document, name), "definition": definition, "parent": group,
+                             "outliner": component_name(display, part, counts),
+                             **({"part": part["part"]} if "part" in part else {}),
                              **{k: part[k] for k in POSE | APPEARANCE | {"location_cm"} if k in part}}
     if "heightfield" in layout:
         content["heightfield"] = layout["heightfield"]
@@ -232,6 +239,8 @@ def formula(shape):
         "box": lambda: "B(a,b,c) = {(x,y,z) : |x|≤a/2, |y|≤b/2, |z|≤c/2}  a,b,c=" + str(shape["size_cm"]),
         "extrusion": lambda: "E(P,Q,h) = (P ∖ ⋃Qᵢ) × [0,h]" +
         ("；按端面与深度扣除凹槽" if shape.get("recesses") else "") + f"  h={shape['height_cm']} cm",
+        "section_frame": lambda: "矩框 · 内缩与进深截面 " + str(shape["profile_cm"]),
+        "revolve": lambda: "绕 Z 轴旋转 · 半径与高度截面 " + str(shape["profile_cm"]),
         "profile_loft": lambda: "L = Σ 相邻轮廓环之间的三角面 + 端盖",
         "sphere": lambda: f"x²+y²+z² ≤ {shape['radius_cm']}²",
         "torus": lambda: f"(√(x²+y²)−{shape['major_radius_cm']})²+z² ≤ {shape['minor_radius_cm']}²",
@@ -246,6 +255,7 @@ def formula(shape):
 
 
 def geometry(layout, plan, *, junction_report=None):
+    display = {row["label"]: row.get("outliner", {}) for row in plan["objects"]}
     evaluated = {row["label"]: row["shape"] for row in plan["objects"]}
     result = []
     structures, checks = fitted_structures(layout)
@@ -263,7 +273,7 @@ def geometry(layout, plan, *, junction_report=None):
             world = [transform(p, basis, center) for p in product(*zip(lo, hi))]
             kind = part["shape"]["kind"]
             outline = world
-            if kind in {"extrusion", "profile_loft", "mesh", "tube_sweep", "sdf", "radial_deform"}:
+            if kind in {"extrusion", "profile_loft", "mesh", "tube_sweep", "sdf", "radial_deform", "section_frame", "revolve"}:
                 shape = part["shape"]
                 if kind == "extrusion":
                     local = [(x, y, z) for x, y in shape["outline_cm"] for z in (0, shape["height_cm"])]
@@ -276,6 +286,6 @@ def geometry(layout, plan, *, junction_report=None):
                            "region": structure["region"], "role": structure["role"], "kind": kind,
                            "polygon": hull(outline), "z": [min(p[2] for p in world), max(p[2] for p in world)],
                            "position": center, "basis": basis, "bounds": [lo, hi], "shape": part["shape"],
-                           "formula": formula(part["shape"]),
+                           "outliner": display[alias], "formula": formula(part["shape"]),
                            **{key: part[key] for key in APPEARANCE if key in part}})
     return result

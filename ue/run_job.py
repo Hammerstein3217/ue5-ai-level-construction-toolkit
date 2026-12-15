@@ -13,6 +13,7 @@ from alct.blockout import (GEOMETRY_MAP, BlockoutError, change_summary, digest, 
                           object_batches, object_write_batches, validate_plan)
 from alct.editor import Editor, file_hash, read_path, terrain_transition, write_json
 from alct.mesh_data import ue_faces
+from alct.outliner import folder_path, title
 from blockout_color import checked_color, ensure_colors, material_path
 from profile_geometry import build_profile, check_profile_collision, profile_bounds
 import solid_mesh
@@ -227,7 +228,7 @@ def populate_mesh(mesh, shape):
 
 def update_transform(actor, obj):
     actor.set_actor_location_and_rotation(u.Vector(*obj["location_cm"]), rotation(obj), False, True)
-    actor.set_actor_label(obj["label"])
+    actor.set_actor_label(title(obj))
 
 
 def apply_attachment(actor, obj, actors):
@@ -251,7 +252,6 @@ def build_actor(actor, obj, assets, plan_id):
     if actor is None:
         actor = spawn(mesh_class(obj), u.Vector(*obj["location_cm"]), rotation(obj))
     update_transform(actor, obj)
-    actor.set_folder_path("ALCT/Blockout")
     actor.tags = [OWNER + plan_id, OBJECT + obj["id"]]
     shape = obj["shape"]
     if shape["kind"] == "anchor":
@@ -415,7 +415,7 @@ def check_world(world, plan, terrain=None, workspace=False, package=None, record
             location = actor.get_actor_location()
             rot = actor.get_actor_rotation()
         require(
-            actor.get_actor_label() == obj["label"]
+            actor.get_actor_label() == title(obj)
             and matches(as_list(location), obj["location_cm"], 0.01)
             and same_rotation(rot, rotation(obj))
             and matches(as_list(actor.get_actor_scale3d()), [1, 1, 1], 0.001),
@@ -514,7 +514,7 @@ def inspect_paper_changes(editor, job):
     selected = {}
     for ident, actors in candidates.items():
         if len(actors) > 1:
-            originals = [actor for actor in actors if actor.get_actor_label() == expected[ident]["label"]]
+            originals = [actor for actor in actors if actor.get_actor_label() == title(expected[ident])]
             require(len(originals) == 1, "MANUAL_EDIT_CONFLICT",
                     f"Choose a unique original among copies of {expected[ident]['label']}.", ident)
             actor = originals[0]
@@ -529,7 +529,7 @@ def inspect_paper_changes(editor, job):
         if actor is None:
             overrides[ident] = None
             continue
-        require(isinstance(actor, mesh_class(obj)) and actor.get_actor_label() == obj["label"]
+        require(isinstance(actor, mesh_class(obj)) and actor.get_actor_label() == title(obj)
                 and matches(as_list(actor.get_actor_scale3d()), [1, 1, 1], .001),
                 "MANUAL_EDIT_CONFLICT", f"Unsupported class, rename or scaling on {obj['label']}.", ident)
         parent = actor.get_attach_parent_actor()
@@ -641,6 +641,7 @@ def apply(editor, job):
             if workspace and (not base or replacing):
                 init_world(world, {"plan_id": WORKSPACE_SETUP}, None)
             folder = "ALCT/" + plan["plan_id"].removeprefix("geo_")
+            default_folder = folder if workspace else "ALCT/Blockout"
             delta = change_summary(previous, plan)
             actors, support, _ = discover(world, plan["plan_id"])
             upgraded = []
@@ -689,6 +690,8 @@ def apply(editor, job):
                     if ident in updated:
                         actor = actors[ident]
                         update_transform(actor, obj)
+                        if obj.get("outliner") != old_objects[ident].get("outliner"):
+                            actor.set_folder_path(folder_path(obj, default_folder))
                         path = material_path(obj)
                         if path != material_path(old_objects[ident]):
                             if isinstance(actor, u.DynamicMeshActor):
@@ -704,8 +707,7 @@ def apply(editor, job):
                     if actor and not material_path(obj) and material_path(old_objects[ident]):
                         mesh_component(actor).set_material(0, None)
                     actors[ident] = build_actor(actor, obj, assets, plan["plan_id"])
-                    if workspace:
-                        actors[ident].set_folder_path(folder)
+                    actors[ident].set_folder_path(folder_path(obj, default_folder))
             # A parent can be written in a later batch than its children.
             attachments = [obj for obj in plan["objects"] if obj["id"] not in unchanged or obj.get("parent_id") in rebuilt]
             for batch in object_batches(attachments):

@@ -10,6 +10,7 @@ from alct.geometry import compiled, stable_id
 from alct.mesh_data import valid_shell
 
 from .model import axes, transform
+from .naming import cluster_name
 from .scene import preview_mesh
 
 
@@ -127,9 +128,11 @@ def grouped_batches(layout, source, objects, definitions, document, keep_individ
             frame = {"location_cm": [0, 0, 0]} if key in local_groups else source[parent]
             shell=grouped_shell(obj,frame,definitions[obj["definition"]])
             if shell is not None:
-                buckets[key,obj.get("color_hex","")].append((name,obj,shell))
+                # Explicit part boundaries must survive even a cross-structure actor group.
+                partition = (parent, obj["part"]) if "part" in obj else ()
+                buckets[key,obj.get("color_hex",""),partition].append((name,obj,shell))
     clusters=0
-    for (key,color),members in sorted(buckets.items()):
+    for (key,color,partition),members in sorted(buckets.items()):
         batches=[[]]
         vertices=triangles=0
         for member in members:
@@ -143,7 +146,8 @@ def grouped_batches(layout, source, objects, definitions, document, keep_individ
         for index,batch in enumerate(batches):
             if len(batch)<2:
                 continue
-            name=f"batch_{key}_{digest(color)[:6]}_{index+1:02d}"
+            bucket_id = digest([color, [row[0] for row in batch]])[:10] if partition else digest(color)[:6]
+            name=f"batch_{key}_{bucket_id}_{index+1:02d}"
             ident=stable_id(document,name)
             if ident in keep_individual:
                 continue
@@ -157,6 +161,7 @@ def grouped_batches(layout, source, objects, definitions, document, keep_individ
             definitions[definition]=shape
             objects[name]={"uuid":ident,"definition":definition,"location_cm":center,
                            "cluster_sources":[obj["uuid"] for _,obj,_ in batch]}
+            objects[name].update(cluster_name(batch, index+1))
             if key in local_groups:
                 objects[name]["parent"] = local_groups[key]
             if color:
@@ -188,15 +193,17 @@ def cluster(layout, content, revision, keep_individual=(), *, combine_boxes=True
         xyz = tuple(math.floor(value/CELL_CM) for value in obj["location_cm"])
         material = obj.get("material_path", "")
         color = obj.get("color_hex", "")
-        buckets[(group,xyz,material,color)].append((name,obj,size))
+        key = (group,xyz,material,color)
+        buckets[key + ((obj["part"],) if "part" in obj else ())].append((name,obj,size))
     for key,items in sorted(buckets.items()):
-        group,xyz,material,color = key
+        group,xyz,material,color = key[:4]
         items.sort(key=lambda t:t[0])
         for index in range(0,len(items),MAX_BOXES):
             members = items[index:index+MAX_BOXES]
             if len(members)<2:
                 continue
-            name = "m_"+digest([key,index])[:24]
+            identity = [key[:4], [row[0] for row in members]] if len(key) > 4 else [key, index]
+            name = "m_"+digest(identity)[:24]
             ident = stable_id(document, name)
             if ident in keep_individual:
                 continue
@@ -208,6 +215,7 @@ def cluster(layout, content, revision, keep_individual=(), *, combine_boxes=True
             definitions[definition] = shape
             objects[name] = {"uuid":ident,"definition":definition,"parent":group,"location_cm":center,
                              "cluster_sources":[obj["uuid"] for _,obj,_ in members]}
+            objects[name].update(cluster_name(members, index//MAX_BOXES+1))
             objects[name].update({k:v for k,v in (("material_path",material),("color_hex",color)) if v})
             for alias,_,_ in members:
                 del objects[alias]

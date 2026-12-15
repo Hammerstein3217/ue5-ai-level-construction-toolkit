@@ -224,7 +224,7 @@ def validate_plan(plan):
     ids = set()
     for obj in plan["objects"]:
         if not fields(obj, {"id", "label", "location_cm", "shape"},
-                      {"yaw_deg", "pitch_deg", "roll_deg", "parent_id", "material_path", "color_hex"}):
+                      {"yaw_deg", "pitch_deg", "roll_deg", "parent_id", "material_path", "color_hex", "outliner"}):
             fail("Invalid object fields.")
         ident = obj["id"]
         if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident):
@@ -244,6 +244,9 @@ def validate_plan(plan):
             bounded(obj.get(axis + "_deg", 0), -180, 180) for axis in ("yaw", "pitch", "roll")
         ):
             fail("Expected bounded location_cm and rotation angles between -180 and 180.", ident)
+        if "outliner" in obj:
+            from .outliner import validate_names
+            validate_names(obj["outliner"], ident)
         if "parent_id" in obj and not isinstance(obj["parent_id"], str):
             fail("parent_id must reference another object UUID.", ident)
         if "material_path" in obj and not (

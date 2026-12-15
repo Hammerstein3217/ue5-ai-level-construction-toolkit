@@ -11,6 +11,12 @@ description: Analyze a reference into an editable geometry plan, then create, co
 2. Derive parts from the reference and the requested edits. Use separate geometry for a distinct surface, joint, moving part, interchangeable component or independently edited unit. Keep contiguous shapes together when only the silhouette or overall dimensions need editing. A planning part can map to many meshes, several parts can share a mesh, and a parent can be a planning group.
 3. Use the [structure planning record](references/structure-plan.md) to link part IDs, hierarchy, reasons, strategies, operation batches and Geometry IDs. Keep this record with the working artifacts.
 
+### Make the assembly readable
+
+Trace the object from its supports through its joints to its working surfaces. Derive a distinctive silhouette from use and context. Match the visible depth of openings and stepped edges. For one-piece trim or turned parts, check for `section_frame` or `revolve` in capabilities and read `docs/structural-detail.md`. Keep independent pivots for parts that may move. Preserve useful quiet surfaces at a distance.
+
+Give each object a stable technical alias and a human-readable `outliner` with `label` and `folders` in the user's language. Use the folders to reflect the assembly. Carry the alias-to-part mapping through revision. When authoring Paper data, set `category` on the structure and `part` on components instead.
+
 ## Build and revise with Geometry 2.0
 
 4. Locate the ALCT checkout and the intended project. From the checkout, run `python -m alct capabilities --geometry-only`. Read `docs/ai-integration.md` and `schema/geometry-2.0.json` for operations and fields. Follow shape references into `schema/blockout-1.0.json` where needed. On versions without the option, read the `geometry` entry of `alct capabilities`. Query the optional kits through `alct detail list` when the user explicitly selects that workflow.

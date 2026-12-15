@@ -150,6 +150,8 @@ class Editor:
         return summary
 
     def run(self, action, native_plugin=False, **data):
+        if os.name != "nt":
+            raise BlockoutError("UNSUPPORTED_CAPABILITY", "The AGLS editor apply backend requires Windows.")
         if not self.executable or not self.executable.is_file():
             raise BlockoutError(
                 "EDITOR_NOT_FOUND", "Pass UnrealEditor-Cmd.exe with --editor or ALCT_EDITOR."
@@ -231,15 +233,16 @@ class Editor:
 
     @contextmanager
     def apply_lock(self):
-        if os.name != "nt":
-            raise BlockoutError("UNSUPPORTED_CAPABILITY", "The AGLS editor apply backend requires Windows.")
-        import msvcrt
-
         self.saved.mkdir(parents=True, exist_ok=True)
         with (self.saved / "apply.lock").open("a+b") as lock:
             lock.seek(0)
             try:
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as exc:
                 raise BlockoutError("PROJECT_BUSY", "Another ALCT process is applying a revision.") from exc
             yield

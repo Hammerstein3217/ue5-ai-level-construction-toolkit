@@ -16,7 +16,8 @@ from alct.blockout import GEOMETRY_MAP, BlockoutError, canonical, load_json
 from alct.editor import Editor, read_path
 from alct.heightfield import GRID_SIZES, MAX_CELL_CM, MIN_CELL_CM, encode_heightmap, terrain_source, visible_heights
 
-from .author import author, review_city
+from .author import author, refine_selected, review_city
+from .detail import guidance
 from .build import Builder
 from .design import AGLS
 from .graybox import layout_terrain, read_level_terrain
@@ -56,6 +57,14 @@ def project_metrics(editor):
             "speed_cm_s": run["median_moving_speed_cm_s"], "width_margin_cm": 90, "height_margin_cm": 45}
 
 
+class OfflineWorkspace:
+    """Only a folder for local drafts, audits and the generated asset library."""
+    project = executable = None
+
+    def __init__(self, root):
+        self.saved = Path(root).expanduser().resolve()
+
+
 class Workbench(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -64,7 +73,8 @@ class Workbench(ThreadingHTTPServer):
         self.editor = editor
         self.demo = read_path(ROOT / "examples/paper_layout.json")
         self.library = AssetLibrary(editor, self.demo)
-        self.metrics = project_metrics(editor)
+        self.offline = isinstance(editor, OfflineWorkspace)
+        self.metrics = None if self.offline else project_metrics(editor)
         self.profile = AGLS if self.metrics and (editor.project.parent / "AGLS_关卡Layout标准尺寸.md").is_file() else None
         self.builder = Builder(editor, self.metrics, self.profile)
         self.key = secrets.token_urlsafe(32)
@@ -142,19 +152,20 @@ class Handler(BaseHTTPRequestHandler):
 
             with self.server.job_lock:
                 jobs = sum(job["status"] == "running" for job in self.server.jobs.values())
-            self.send(200, {"active_jobs": jobs, "graybox": True, "manual_reconcile": True, "quality_checks": True,
+            self.send(200, {"active_jobs": jobs, "offline": self.server.offline, "graybox": True, "manual_reconcile": not self.server.offline, "quality_checks": True,
                             "wall_junctions": True, "desktop_instance": {"project": str(self.server.editor.project),
                                 "source": str(ROOT), "editor": str(self.server.editor.executable)},
                             **task_profile_options(),
                             "detail_kits": catalogue(), "heightmap": {"format": "r16", "height_step_cm": 1,
                                 "max_vertices_per_axis": GRID_SIZES[-1] + 1,
                                 "horizontal_spacing_cm": [MIN_CELL_CM, MAX_CELL_CM], "manual_edit_layer": "ALCT_Manual",
-                                "level_readback": True}})
+                                "level_readback": not self.server.offline}})
         elif path == "/api/start":
-            self.send(200, {"key": self.server.key, "project": self.server.editor.project.stem,
+            self.send(200, {"key": self.server.key, "offline": self.server.offline,
+                            "project": "本地草案" if self.server.offline else self.server.editor.project.stem,
                             "example": self.server.demo, "metrics": self.server.metrics,
                             **task_profile_options(),
-                            "pawn_path": AGLS_PAWN if (self.server.editor.project.parent / "Content"
+                            "pawn_path": AGLS_PAWN if not self.server.offline and (self.server.editor.project.parent / "Content"
                                                      / (AGLS_PAWN.removeprefix("/Game/") + ".uasset")).is_file()
                             else "", "shared": GEOMETRY_MAP})
         elif path == "/api/drafts" or path.startswith("/api/drafts/"):
@@ -202,6 +213,9 @@ class Handler(BaseHTTPRequestHandler):
     def action(self, path, data):
         builder = self.server.builder
         library = self.server.library
+        if self.server.offline and path in {"/api/library/window", "/api/library/project", "/api/levels",
+                "/api/levels/read", "/api/terrain/read-level", "/api/preview", "/api/metrics", "/api/build"}:
+            raise BlockoutError("OFFLINE_MODE", "离线模式仅处理草案，请连接 UE 工程后再操作。")
         if path == "/api/library/window":
             import subprocess
             exe = self.server.editor.saved / "Desktop" / "ALCTAssets.exe"
@@ -262,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"layout": layout, "review": builder.review(layout)}
         if path == "/api/preview":
             return builder.preview(data["layout"], data["map"], data["mode"])
-        if path in {"/api/author", "/api/city-plan"}:
+        if path in {"/api/author", "/api/city-plan", "/api/refine"}:
             if "detail_kits" in data:
                 raise BlockoutError("EXPLICIT_DETAIL_REQUIRED", "请通过 /api/detail-kits 主动添加已选构件。")
             task_profile = data.get("task_profile")
@@ -273,6 +287,10 @@ class Handler(BaseHTTPRequestHandler):
                 for key in ("capsule_diameter_cm", "capsule_height_cm", "step_cm", "slope_deg"):
                     if abs(metric[key] - self.server.metrics[key]) > .1:
                         raise BlockoutError("PROJECT_METRIC", f"{key} 与现有 AGLS 角色尺度不符。")
+            if path == "/api/refine":
+                return self.server.enqueue(lambda progress: refine_selected(
+                    data.get("brief", ""), data.get("attachment"), data.get("current"), data.get("structure"),
+                    metric, progress, profile=self.server.profile))
             if path == "/api/city-plan":
                 current = data["current"]
                 if not isinstance(current, dict):
@@ -289,9 +307,13 @@ class Handler(BaseHTTPRequestHandler):
 
                 return self.server.enqueue(plan, message="准备城市规划审查")
 
+            detail_level = data.get("detail_level", "structured")
+            guidance(detail_level)
+
             def generate(progress):
                 result = author(data["brief"], data.get("attachment"), metric, data.get("current"),
-                                progress, profile=self.server.profile, task_profile=task_profile)
+                                progress, profile=self.server.profile, task_profile=task_profile,
+                                detail_level=detail_level)
                 builder.record_audit(result)
                 return result
             return self.server.enqueue(generate)
@@ -312,8 +334,11 @@ def main():
     parser.add_argument("--project", default=os.environ.get("ALCT_PROJECT") or ROOT.parents[1] / "AGLS.uproject")
     parser.add_argument("--editor", default=os.environ.get("ALCT_EDITOR"))
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--offline", action="store_true", help="Preview and edit without UE or a project")
+    parser.add_argument("--drafts-root", default="~/.alct/offline", help="Offline workspace directory")
     args = parser.parse_args()
-    app = Workbench(args.port, Editor(args.project, args.editor))
+    workspace = OfflineWorkspace(args.drafts_root) if args.offline else Editor(args.project, args.editor)
+    app = Workbench(args.port, workspace)
     print(app.origin, flush=True)
     try:
         app.serve_forever()

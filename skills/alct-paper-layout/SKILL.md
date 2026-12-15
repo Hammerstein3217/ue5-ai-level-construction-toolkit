@@ -11,6 +11,12 @@ description: Use ALCT Paper Layout to turn a level brief, references or paper wh
 - Follow `docs/paper-design-rules.md` for generation and review. Use measured capsule, speed, step and slope values from the project. Carry the saved `task_profile` forward when revising a draft. Add optional detail kits only when the user selects them.
 - Use `alct-agent` for independent object planning, operation discovery and narrowly scoped geometry edits.
 
+## Choose construction detail
+
+- Without UE or a project, run `python -m alct_layout --offline` from this checkout. Read `docs/structural-detail.md`. With offline data, identify the source of the player metrics and report engine checks as pending.
+- Default to structured detail. Use massing studies for early routing and hero detail for player-facing focal objects. Trace approach, recognition and interaction. Express reasons for specific overhangs, recesses, shoulder clearances and support in the structure intent.
+- Set human-readable `category`, `part` and `label`. Keep stable IDs. Inspect the review's `detail` hints alongside player sightlines and source evidence. For a single change, prefer `/api/refine` or an explicit local component edit. Recheck the full layout and compare IDs, attachment, openings and walking space.
+
 ## Check urban routes and entrances
 
 - Use the city planning pass in `urban-block@1`. For an existing draft, `POST /api/city-plan` with `current` and an optional `brief`, then poll the returned job. The planning record stays attached to the matching draft. Use the upstream Open World City Planner Skill when installed and relevant to broader planning, or the rubric shipped with ALCT under `docs/references/open-world-city-planner`.

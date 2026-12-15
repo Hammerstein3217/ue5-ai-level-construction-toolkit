@@ -12,6 +12,10 @@
 
 AI 从当前输入判断物体结构与拆分粒度，并记录部位与 Geometry ID 的对应关系。Geometry 2.0 执行可查询的通用几何操作。场景指导由 Paper Layout 的通用关卡、室内关卡或城市街区配置提供。现有构件库可由用户显式选用。
 
+## 在没有 UE 的机器上试用
+
+在本分支根目录运行 `python3 -m alct_layout --offline`。使用「导入 JSON」预览已有草案，选择「结构细化」或对单件构筑物使用「AI 仅细化此结构」。通过 `python3 -m examples.detail_showcase` 可生成潮汐观测站样例。详见[结构细化、命名与离线验收](docs/structural-detail.md)。下方已发布版本不包含本分支新增功能。
+
 ## 开始使用
 
 从 [v0.9.0 发布页](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.9.0) 下载源码与规则包，或克隆默认分支。生成资产的碰撞、Lumen 遮光与工作台的变化见[中文更新日志](CHANGELOG.md)。地形扩展沿用 [v0.6.0 的 ALCTEditor 插件](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0)，其 Win64 二进制对应 UE 5.8.4。

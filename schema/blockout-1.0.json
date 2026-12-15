@@ -26,6 +26,7 @@
         "properties": {
           "id": {"type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"},
           "label": {"type": "string", "minLength": 1, "maxLength": 80},
+          "outliner": {"$ref": "#/$defs/outliner"},
           "location_cm": {"$ref": "#/$defs/location"},
           "yaw_deg": {"$ref": "#/$defs/angle"},
           "pitch_deg": {"$ref": "#/$defs/angle"},
@@ -111,6 +112,13 @@
     }
   },
   "$defs": {
+    "outliner": {
+      "type": "object", "required": ["label"], "additionalProperties": false,
+      "properties": {
+        "label": {"type": "string", "minLength": 1, "maxLength": 80},
+        "folders": {"type": "array", "maxItems": 6, "items": {"type": "string", "minLength": 1, "maxLength": 48}}
+      }
+    },
     "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"},
     "mesh": {
       "type": "object", "additionalProperties": false, "required": ["kind", "vertices_cm", "triangles"],
