@@ -8,7 +8,7 @@ import time
 import unreal as u
 
 from alct.blockout import BlockoutError
-from alct.photo_prop import ASSET_ROOT, MESH_HEADER, MESH_MAGIC
+from alct.photo_prop import ASSET_ROOT, mesh_buffer_faces, mesh_buffer_layout
 
 
 TAG = "ALCTPhotoFingerprint"
@@ -26,13 +26,7 @@ def linear_channel(value):
 
 def load_mesh(path):
     data = memoryview(path.read_bytes())
-    must(len(data) >= MESH_HEADER.size, "PHOTO_BUFFER", "Mesh buffer is truncated.")
-    magic, vertices, triangles = MESH_HEADER.unpack_from(data)
-    offsets = (MESH_HEADER.size, MESH_HEADER.size + 12 * vertices,
-               MESH_HEADER.size + 16 * vertices, MESH_HEADER.size + 16 * vertices + 12 * triangles)
-    must(magic == MESH_MAGIC and 3 <= vertices <= 900_000 and 4 <= triangles <= 1_800_000
-         and offsets[-1] == len(data), "PHOTO_BUFFER", "Mesh buffer header or count is invalid.")
-    start, color_start, index_start, end = offsets
+    vertices, triangles, start, color_start, index_start = mesh_buffer_layout(data, len(data))
     buffers = u.GeometryScriptSimpleMeshBuffers()
     positions = list(struct.iter_unpack("<fff", data[start:color_start]))
     buffers.set_editor_property("vertices", [u.Vector(*v) for v in positions])
@@ -46,7 +40,7 @@ def load_mesh(path):
     colors = [u.LinearColor(lut[r], lut[g], lut[b], a / 255.0)
               for r, g, b, a in struct.iter_unpack("<BBBB", data[color_start:index_start])]
     buffers.set_editor_property("vertex_colors", colors)
-    buffers.set_editor_property("triangles", [u.IntVector(*f) for f in struct.iter_unpack("<III", data[index_start:end])])
+    buffers.set_editor_property("triangles", [u.IntVector(*f) for f in mesh_buffer_faces(data[index_start:], vertices)])
     mesh = u.new_object(u.DynamicMesh)
     mesh.append_buffers_to_mesh(buffers)
     must(mesh.get_triangle_count() == triangles and mesh.get_is_closed_mesh(),

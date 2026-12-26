@@ -210,19 +210,13 @@ def populate_mesh(mesh, shape):
         buffers = u.GeometryScriptSimpleMeshBuffers()
         vertices = shape["vertices_cm"]
         buffers.set_editor_property("vertices", [u.Vector(*v) for v in vertices])
-        buffers.set_editor_property("uv0", [u.Vector2D(x / 100, y / 100) for x, y, _ in vertices])
         try:
             triangles = ue_faces(vertices, shape["triangles"])
         except ValueError as exc:
             raise BlockoutError("GEOMETRY_FAILED", str(exc)) from exc
         buffers.set_editor_property("triangles", [u.IntVector(*f) for f in triangles])
         mesh.append_buffers_to_mesh(buffers)
-        if "normal_angle_deg" in shape:
-            options = u.GeometryScriptSplitNormalsOptions()
-            options.set_editor_property("opening_angle_deg", shape["normal_angle_deg"])
-            u.GeometryScript_Normals.compute_split_normals(mesh, options, u.GeometryScriptCalculateNormalsOptions())
-        else:
-            u.GeometryScript_Normals.set_per_face_normals(mesh)
+        solid_mesh.preview_surface(mesh, shape)
 
 
 def update_transform(actor, obj):
@@ -693,6 +687,8 @@ def apply(editor, job):
                         if path != material_path(old_objects[ident]):
                             if isinstance(actor, u.DynamicMeshActor):
                                 actor.get_dynamic_mesh_component().set_material(0, assets.get(path))
+                                if obj["shape"]["kind"] == "mesh":
+                                    solid_mesh.preview_surface(actor.get_dynamic_mesh_component().get_dynamic_mesh(), obj["shape"])
                                 solid_mesh.bake(actor, obj, assets.get(path))
                             else:
                                 mesh_component(actor).set_material(0, assets.get(path))
@@ -835,6 +831,10 @@ def dispatch(job):
     editor = Editor(job["project"], None)
     require(Path(u.Paths.get_project_file_path()).resolve() == editor.project, "WRONG_PROJECT", str(editor.project))
     action = job["action"]
+    if action in ("asset_build", "asset_verify"):
+        from game_asset import build, verify
+
+        return build(job, populate_mesh, rotation) if action == "asset_build" else verify(job)
     if action == "library_mesh":
         from library_mesh import read_static_mesh
         return read_static_mesh(job["path"])

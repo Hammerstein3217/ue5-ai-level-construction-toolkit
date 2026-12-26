@@ -16,6 +16,31 @@ MESH_HEADER = struct.Struct("<8sII")
 MESH_MAGIC = b"ALCTPH01"
 
 
+def mesh_buffer_layout(header, byte_count):
+    """Validate the packed file before allocating the engine's signed-index arrays."""
+    if len(header) < MESH_HEADER.size:
+        raise BlockoutError("PHOTO_BUFFER", "Mesh buffer is truncated.")
+    magic, vertices, triangles = MESH_HEADER.unpack_from(header)
+    if magic != MESH_MAGIC or vertices < 3 or triangles < 4:
+        raise BlockoutError("PHOTO_BUFFER", "Mesh buffer header or count is invalid.")
+    # ALCTPH01 stores uint32 counts. GeometryScript uses TArray and FIntVector (int32).
+    if vertices >= 1 << 31 or triangles >= 1 << 31:
+        raise BlockoutError("PHOTO_BUFFER", "Mesh buffer counts cannot be represented by UE int32 arrays.")
+    start = MESH_HEADER.size
+    color_start = start + 12 * vertices
+    index_start = color_start + 4 * vertices
+    if byte_count != index_start + 12 * triangles:
+        raise BlockoutError("PHOTO_BUFFER", "Mesh buffer length does not match its header.")
+    return vertices, triangles, start, color_start, index_start
+
+
+def mesh_buffer_faces(data, vertices):
+    for face in struct.iter_unpack("<III", data):
+        if max(face) >= vertices:
+            raise BlockoutError("PHOTO_BUFFER", "Triangle vertex index is out of range.")
+        yield face
+
+
 def sources(brief_path):
     brief = read_path(brief_path)
     if not fields(brief, {"id", "description", "views", "length_cm", "estimated_depth_cm"}, {"samples_across"}):

@@ -7,6 +7,8 @@
 | **Paper Layout 工作台** | 从文字、参考图、PDF 或布局 JSON 开始，在透视视口检查白盒、区域、路线、尺寸和组件，并按工程角色尺度审查净空、坡度和通行连接。 |
 | **城市街区规划** | 在城市街区配置下，先审查道路层级、建筑入口、地块、步行和车行动线，再按可追溯的规划记录生成或修改布局。可在构建时按主路、支路等分组合并静态几何，草案仍可按源构件编辑。 |
 | **Geometry 2.0** | 通过批次操作创建参数形体、拉伸、放样和显式网格。支持定义与实例复用、局部变换、形状与拓扑编辑、组合、查询、版本记录和撤销重做。 |
+| **[ALCT Live](ue/ALCTLive/README.md)** | 在已打开的 UE 项目里用 CLI 查询 Actor、独立截图、预检并分批摆放物件。可检查编辑冲突、按任务撤销，也可替换同路径网格。 |
+| **[PBR 游戏资产](docs/game-assets.md)** | 将单个形状、Geometry 批次或指定修订发布为 UE 静态网格，支持倒角、加权法线、双 UV、材质实例、碰撞、Nanite、FBX 导出和独立 Windows Cook。 |
 | **Landscape** | 导入 16 位 R16 高度图，或从已保存的 UE Level 读取 ALCT 托管地形。生成层与手工雕刻层分别保存，可还原到另一关卡。 |
 | **UE 构建和校验** | 在构建前展示目标和改动范围。保存关卡后独立重载并核对 Actor 与构建记录。 |
 
@@ -14,7 +16,9 @@ AI 从当前输入判断物体结构与拆分粒度，并记录部位与 Geometr
 
 ## 开始使用
 
-从 [v0.9.0 发布页](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.9.0) 下载源码与规则包，或克隆默认分支。生成资产的碰撞、Lumen 遮光与工作台的变化见[中文更新日志](CHANGELOG.md)。地形扩展沿用 [v0.6.0 的 ALCTEditor 插件](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0)，其 Win64 二进制对应 UE 5.8.4。
+从 [v0.10.0 发布页](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.10.0) 下载源码与规则包，或克隆默认分支。场景协作、资产发布和高密度网格的变化见[中文更新日志](CHANGELOG.md)。地形扩展沿用 [v0.6.0 的 ALCTEditor 插件](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0)，其 Win64 二进制对应 UE 5.8.4。
+
+需要边编辑边协作时，另下载 `ALCTLive-v1.1-UE5.8.4-Win64.zip` 或编译源码包中的 `ue/ALCTLive`。按[安装说明](ue/ALCTLive/README.md)启用插件。普通布局构建和 PBR 资产发布不依赖 Live。
 
 已验证的环境为 Windows、Python 3.11 和 UE 5.8.4。一般白盒构建使用 UE 的 Python Script Plugin 与 Geometry Scripting，原生地形读写还需要与引擎构建匹配的 ALCTEditor 插件。AI 生成、修改和审查需要已登录的 Codex CLI。PDF 参考输入需要 `pdftoppm`。打开示例、导入布局 JSON、纸面测量和确认构建可在本地使用。
 
@@ -83,6 +87,7 @@ $Editor = "$UE/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 | 安装、编辑、读回地形、构建或覆盖 | [Paper Layout 手册](docs/paper-layout.md) · [安装与本机接口](docs/paper-layout-ai-install.md) |
 | 设计、城市动线、接缝和 UE 审查 | [Paper Layout 设计规则](docs/paper-design-rules.md) · [Open World City Planner](https://github.com/Hammerstein3217/open-world-city-planner) |
 | 参数几何、批次操作和局部编辑 | [几何操作手册](docs/geometry-workflow.md) · [AI 调用指南](docs/ai-integration.md) · [Geometry 2.0 Schema](schema/geometry-2.0.json) |
+| 发布可打包的静态道具 | [游戏资产手册](docs/game-assets.md) · [双材质管座示例](examples/pipe_socket.asset.json) · [资产配置 Schema](schema/game-asset-1.0.json) |
 | 随机出生、撤离和点位读回 | [UE 编辑器示例源码](examples/raid_workflow/README.md) |
 | 查看可运行输入 | [水闸检修站布局](examples/paper_layout.json) · [Geometry 批次](examples/geometry_batch.json) |
 | 理解架构与验证覆盖 | [架构与职责](docs/ALCT-Architecture-Refactor.md) · [任务配置](docs/ALCT-Task-Profile-Spec.md) · [内核能力与验证矩阵](docs/kernel-audit.md) |

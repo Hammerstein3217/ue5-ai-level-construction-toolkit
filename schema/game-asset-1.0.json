@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ALCT Game Asset 1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "name", "source", "materials"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "name": {"$ref": "#/$defs/name"},
+    "folder": {"type": "string", "pattern": "^/Game(?:/[A-Za-z0-9_]+)+$", "default": "/Game/ALCT/Assets"},
+    "source": {"$ref": "#/$defs/source"},
+    "materials": {
+      "type": "object", "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/name"},
+      "additionalProperties": {"$ref": "#/$defs/material"}
+    },
+    "slots": {
+      "description": "Map geometry object aliases to keys in materials. The publisher checks that both exist.",
+      "type": "object",
+      "propertyNames": {"$ref": "geometry-2.0.json#/$defs/alias"},
+      "additionalProperties": {"$ref": "#/$defs/name"}
+    },
+    "pivot_cm": {
+      "type": "array", "minItems": 3, "maxItems": 3,
+      "items": {"type": "number", "minimum": -1000000, "maximum": 1000000}
+    },
+    "nanite": {"type": "boolean"},
+    "collision": {"enum": ["box", "convex", "complex"]},
+    "finish": {"$ref": "#/$defs/finish"}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,39}$"},
+    "source": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["shape"],
+          "properties": {"shape": {"$ref": "geometry-2.0.json#/$defs/shape",
+            "not": {"properties": {"kind": {"enum": ["asset", "anchor"]}}}}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["batch"],
+          "properties": {"batch": {"type": "string", "minLength": 1}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["document", "revision"],
+          "properties": {
+            "document": {"$ref": "geometry-2.0.json#/$defs/alias"},
+            "revision": {"type": "integer", "minimum": 1, "maximum": 999}
+          }
+        }
+      ]
+    },
+    "factor": {"type": "number", "minimum": 0, "maximum": 1},
+    "texture": {"type": "string", "pattern": "^.+\\.(?:[pP][nN][gG]|[tT][gG][aA])$"},
+    "textures": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "base_color": {"$ref": "#/$defs/texture"},
+        "normal": {"$ref": "#/$defs/texture"},
+        "orm": {"$ref": "#/$defs/texture", "description": "Linear R occlusion, G roughness, B metallic."},
+        "ao": {"$ref": "#/$defs/texture"},
+        "roughness": {"$ref": "#/$defs/texture"},
+        "metallic": {"$ref": "#/$defs/texture"}
+      },
+      "if": {"required": ["orm"]},
+      "then": {"not": {"anyOf": [{"required": ["ao"]}, {"required": ["roughness"]}, {"required": ["metallic"]}]}}
+    },
+    "material": {
+      "description": "Use linear RGB and scalar factors. A mapped channel is multiplied by its factor.",
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "base_color": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"$ref": "#/$defs/factor"}},
+        "metallic": {"$ref": "#/$defs/factor"},
+        "roughness": {"$ref": "#/$defs/factor"},
+        "ao": {"$ref": "#/$defs/factor"},
+        "normal_strength": {"type": "number", "minimum": 0, "maximum": 10},
+        "normal_format": {"enum": ["directx", "opengl"]},
+        "uv_scale": {"type": "number", "minimum": 0.001, "maximum": 10000},
+        "textures": {"$ref": "#/$defs/textures"}
+      },
+      "dependentSchemas": {
+        "uv_scale": {"required": ["textures"], "properties": {"textures": {"minProperties": 1}}},
+        "normal_strength": {"required": ["textures"], "properties": {"textures": {"required": ["normal"]}}},
+        "normal_format": {"required": ["textures"], "properties": {"textures": {"required": ["normal"]}}}
+      }
+    },
+    "angle": {"type": "number", "minimum": 1, "maximum": 175},
+    "finish": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "bevel_cm": {"type": "number", "minimum": 0, "maximum": 1000},
+        "bevel_segments": {"type": "integer", "minimum": 1, "maximum": 16},
+        "bevel_angle_deg": {"$ref": "#/$defs/angle"},
+        "normal_angle_deg": {"$ref": "#/$defs/angle"},
+        "uv_mode": {"enum": ["box", "unwrap"]},
+        "uv_tile_cm": {"type": "number", "minimum": 0.01, "maximum": 100000},
+        "lightmap_resolution": {"type": "integer", "enum": [32, 64, 128, 256, 512, 1024, 2048, 4096]},
+        "chord_error_cm": {"type": "number", "minimum": 0.001, "maximum": 1000}
+      }
+    }
+  }
+}

@@ -11,8 +11,19 @@ FOLDER = "/Game/ALCT/Generated/SolidMeshes"
 _support_points = {}
 
 
-def asset_path(obj):
-    return FOLDER + "/SM_" + digest([TAG, obj["shape"], material_path(obj)])[:32]
+def asset_path(obj, legacy=False):
+    key = [TAG, obj["shape"], material_path(obj)]
+    if obj["shape"]["kind"] == "mesh" and not legacy:
+        key.append("weighted_box_uv_v1")
+    return FOLDER + "/SM_" + digest(key)[:32]
+
+
+def preview_surface(mesh, shape):
+    from pbr_finish import smooth_normals
+
+    smooth_normals(mesh, shape.get("normal_angle_deg", 60))
+    mesh.set_num_uv_sets(1)
+    mesh.set_mesh_u_vs_from_box_projection(0, u.Transform(scale=[100, 100, 100]), u.GeometryScriptMeshSelection(), 1)
 
 
 def render_component(actor):
@@ -30,6 +41,9 @@ def bake(actor, obj, material):
             raise BlockoutError("ASSET_CONFLICT", "Occupied generated mesh path: " + path, obj["id"])
     else:
         options = u.GeometryScriptCreateNewStaticMeshAssetOptions()
+        if obj["shape"]["kind"] == "mesh":
+            options.enable_recompute_normals = False
+            options.enable_recompute_tangents = True
         options.enable_collision = True
         options.collision_mode = u.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE
         asset, outcome = u.GeometryScript_NewAssetUtils.create_new_static_mesh_asset_from_mesh(
@@ -70,11 +84,58 @@ def bake(actor, obj, material):
     return component
 
 
+def _render_faces(asset):
+    """Canonical oriented faces, independent of vertex splits, UV seams or triangle order."""
+    dm = u.DynamicMesh()
+    _, ok = u.GeometryScript_AssetUtils.copy_mesh_from_static_mesh(
+        asset, dm, u.GeometryScriptCopyMeshFromAssetOptions(), u.GeometryScriptMeshReadLOD())
+    if ok != u.GeometryScriptOutcomePins.SUCCESS:
+        return []
+    dm.compact_mesh()
+    faces = []
+    for tid in range(dm.get_triangle_count()):
+        valid, a, b, c = dm.get_triangle_positions(tid)
+        if not valid:
+            return []
+        tri = tuple((p.x, p.y, p.z) for p in (a, b, c))
+        faces.append(min(tri, tri[1:] + tri[:1], tri[2:] + tri[:2]))
+    return sorted(faces)
+
+
+def _collision_model(asset):
+    return asset.get_editor_property('complex_collision_mesh') or asset
+
+
+def matches_finish(asset, expected):
+    """Keep the original oriented surface. Optional render fittings require an identical collision donor."""
+    lib = u.EditorAssetLibrary
+    path = lib.get_metadata_tag(asset, 'ALCT.FinishSource.v1')
+    if path not in expected or not path.startswith(FOLDER + '/'):
+        return False
+    if lib.get_metadata_tag(asset, TAG) != asset.get_path_name().split('.')[0]:
+        return False
+    source = lib.load_asset(path)
+    if not source or lib.get_metadata_tag(source, TAG) != path:
+        return False
+    original = _render_faces(source)
+    if not original:
+        return False
+    donor = _collision_model(asset)
+    rendered = _render_faces(asset)
+    if donor == asset:
+        return original == rendered
+    if donor.get_editor_property('complex_collision_mesh') or not lib.get_metadata_tag(asset, 'ALCT.Fabrication'):
+        return False
+    from collections import Counter
+    return original == _render_faces(donor) and not (Counter(original) - Counter(rendered))
+
+
 def verify(actor, obj, component):
     asset = component.static_mesh
     root = actor.get_dynamic_mesh_component()
-    if not (asset and asset.get_path_name().split(".")[0] == asset_path(obj)
-            and asset.get_num_triangles(0) == root.get_dynamic_mesh().get_triangle_count()
+    expected = (asset_path(obj), asset_path(obj, legacy=True))
+    if not (asset and (asset.get_path_name().split(".")[0] in expected or matches_finish(asset, expected))
+            and _collision_model(asset).get_num_triangles(0) == root.get_dynamic_mesh().get_triangle_count()
             and asset.get_editor_property("generate_mesh_distance_field")
             and component.affect_distance_field_lighting and component.affect_dynamic_indirect_lighting
             and component.cast_shadow and component.visible and component.render_in_main_pass

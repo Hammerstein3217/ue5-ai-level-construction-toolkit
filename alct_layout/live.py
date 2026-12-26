@@ -9,6 +9,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from urllib.error import HTTPError
 
 from alct.editor import read_path, write_json
+from alct.game_asset import ACTIONS as ASSET_ACTIONS
 from .desktop import workbench_url
 from .model import identifier
 
@@ -23,9 +24,23 @@ def main():
     actions.add_parser("asset-publish", help="发布可复用的 ALCT 构件资产").add_argument("spec", type=Path)
     actions.add_parser("asset-add", help="加入工程静态网格").add_argument("path")
     actions.add_parser("asset-list", help="列出工程资产库")
+    asset = actions.add_parser("asset", help="发布和验证可打包的 PBR 静态网格")
+    asset.add_argument("step", choices=ASSET_ACTIONS)
+    asset.add_argument("recipe", type=Path)
     args = parser.parse_args()
     cfg = read_path(args.config)
     project = Path(cfg["project"])
+    if args.action == "asset":
+        from alct.blockout import BlockoutError
+        from alct.editor import Editor
+        from alct.game_asset import publish
+
+        try:
+            data = publish(Editor(project, cfg["editor"]), args.recipe.resolve(), args.step)
+        except (BlockoutError, OSError, ValueError, TypeError, KeyError) as exc:
+            parser.exit(1, str(exc) + "\n")
+        print(json.dumps(data, ensure_ascii=False))
+        return
     folder = project.parent / "Saved/ALCT/Desktop"
     if args.action == "status":
         path = folder / "session.json"

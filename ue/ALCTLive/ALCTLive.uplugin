@@ -1,0 +1,8 @@
+{
+  "FileVersion": 3, "Version": 2, "VersionName": "1.1",
+  "FriendlyName": "ALCT Live",
+  "Description": "Local CLI for collaborative level editing. No editor panel or network service.",
+  "Category": "Editor", "CanContainContent": false,
+  "EnabledByDefault": false, "EditorOnly": true,
+  "Modules": [{"Name":"ALCTLive","Type":"Editor","LoadingPhase":"PostEngineInit","TargetAllowList":["Editor"]}]
+}

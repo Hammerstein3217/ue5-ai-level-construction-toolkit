@@ -1,0 +1,121 @@
+{
+  "schema_version": "2.0",
+  "request_id": "pipe-socket-01",
+  "expected_revision": 0,
+  "ops": [
+    {
+      "op": "shape.define",
+      "id": "frame",
+      "shape": {
+        "kind": "anchor"
+      }
+    },
+    {
+      "op": "object.create",
+      "id": "mount",
+      "definition": "frame",
+      "location_cm": [0, 0, 0],
+      "yaw_deg": 90
+    },
+    {
+      "op": "shape.define",
+      "id": "plate",
+      "shape": {
+        "kind": "box",
+        "size_cm": [24, 18, 1.8]
+      }
+    },
+    {
+      "op": "object.create",
+      "id": "base",
+      "definition": "plate",
+      "location_cm": [0, 0, 0.9],
+      "parent": "mount"
+    },
+    {
+      "op": "shape.define",
+      "id": "neck",
+      "shape": {
+        "kind": "tube_sweep",
+        "path_cm": [
+          [0, 0, 0],
+          [0, 0, 13]
+        ],
+        "outer_radius_cm": 5.4,
+        "inner_radius_cm": 4.7,
+        "sides": 48
+      }
+    },
+    {
+      "op": "object.create",
+      "id": "pipe",
+      "definition": "neck",
+      "location_cm": [0, 0, 1.8],
+      "parent": "mount"
+    },
+    {
+      "op": "shape.define",
+      "id": "lip",
+      "shape": {
+        "kind": "torus",
+        "major_radius_cm": 5.13,
+        "minor_radius_cm": 1
+      }
+    },
+    {
+      "op": "object.create",
+      "id": "rim",
+      "definition": "lip",
+      "location_cm": [0, 0, 15.6],
+      "parent": "mount"
+    },
+    {
+      "op": "shape.define",
+      "id": "bolt",
+      "shape": {
+        "kind": "extrusion",
+        "height_cm": 1.2,
+        "outline_cm": [
+          [1.25, 0],
+          [0.625, 1.0825],
+          [-0.625, 1.0825],
+          [-1.25, 0],
+          [-0.625, -1.0825],
+          [0.625, -1.0825]
+        ]
+      }
+    },
+    {
+      "op": "object.create",
+      "id": "bolt_0",
+      "definition": "bolt",
+      "location_cm": [-9, -6, 1.8],
+      "parent": "mount",
+      "yaw_deg": 0
+    },
+    {
+      "op": "object.create",
+      "id": "bolt_1",
+      "definition": "bolt",
+      "location_cm": [9, -6, 1.8],
+      "parent": "mount",
+      "yaw_deg": 11
+    },
+    {
+      "op": "object.create",
+      "id": "bolt_2",
+      "definition": "bolt",
+      "location_cm": [9, 6, 1.8],
+      "parent": "mount",
+      "yaw_deg": 22
+    },
+    {
+      "op": "object.create",
+      "id": "bolt_3",
+      "definition": "bolt",
+      "location_cm": [-9, 6, 1.8],
+      "parent": "mount",
+      "yaw_deg": 33
+    }
+  ]
+}

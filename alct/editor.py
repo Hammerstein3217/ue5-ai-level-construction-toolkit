@@ -156,6 +156,9 @@ class Editor:
             )
         flags = []
         enabled = ["PythonScriptPlugin", "GeometryScripting"]
+        if action in ("asset_build", "asset_verify"):
+            flags.extend(["-NoSaveConfig", "-NoAutoSave", "-NoLiveCoding", "-NoAssetRegistryCacheWrite",
+                          "-DDC=NoZenLocalFallback"])
         if native_plugin:
             bundled = ROOT / "ue" / "ALCTEditor"
             installed = self.project.parent / "Plugins" / "ALCTEditor" / "ALCTEditor.uplugin"

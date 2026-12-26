@@ -35,8 +35,6 @@ def unit(a):
 
 
 def mesh(vertices, triangles):
-    if len(vertices) > 8192 or len(triangles) > 16384:
-        fail("The generated mesh exceeds the vertex or triangle budget.", "BUDGET_EXCEEDED")
     return {"kind": "mesh", "vertices_cm": [list(point) for point in vertices], "triangles": triangles}
 
 
@@ -46,8 +44,10 @@ def tube(shape):
     path, outer, inner, sides = (shape[key] for key in ("path_cm", "outer_radius_cm", "inner_radius_cm", "sides"))
     if not isinstance(path, list) or not 2 <= len(path) <= 64 or not all(vector(p, 3, -90000, 90000) for p in path):
         fail("A tube path needs 2 to 64 finite points.")
-    if not bounded(outer, 0.1, 1000) or not bounded(inner, 0.05, outer - 0.05) or type(sides) is not int or not 8 <= sides <= 48:
+    if not bounded(outer, 0.1, 1000) or not bounded(inner, 0.05, outer - 0.05) or type(sides) is not int or sides < 8:
         fail("Invalid tube radii, wall thickness or side count.")
+    if 4 * len(path) * sides >= 1 << 31:
+        fail("Tube triangle indices cannot be represented by UE int32 arrays.")
     if any(math.dist(a, b) <= 2 * outer for a, b in zip(path, path[1:])):
         fail("A tube segment is too short for the requested radius.")
     segments = [sub(b, a) for a, b in zip(path, path[1:])]

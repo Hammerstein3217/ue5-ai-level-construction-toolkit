@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "name": "PipeSocket",
+  "source": {
+    "batch": "pipe_socket.geometry.json"
+  },
+  "collision": "box",
+  "nanite": true,
+  "finish": {
+    "bevel_cm": 0.08,
+    "bevel_segments": 3,
+    "normal_angle_deg": 52,
+    "bevel_angle_deg": 55,
+    "uv_mode": "unwrap",
+    "lightmap_resolution": 256,
+    "chord_error_cm": 0.012
+  },
+  "materials": {
+    "Paint": {
+      "base_color": [0.038, 0.12, 0.153],
+      "roughness": 0.38,
+      "metallic": 0.05
+    },
+    "Steel": {
+      "base_color": [0.57, 0.6, 0.63],
+      "roughness": 0.27,
+      "metallic": 1
+    }
+  },
+  "slots": {
+    "base": "Paint",
+    "pipe": "Paint",
+    "rim": "Steel",
+    "bolt_0": "Steel",
+    "bolt_1": "Steel",
+    "bolt_2": "Steel",
+    "bolt_3": "Steel"
+  }
+}

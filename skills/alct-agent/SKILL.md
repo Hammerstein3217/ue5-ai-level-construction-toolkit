@@ -20,4 +20,8 @@ description: Analyze a reference into an editable geometry plan, then create, co
 
 For flickering surfaces, inspect face direction, separation and overlap in the local frame. Give each exposed patch one rendered surface. Trim hidden material or give an intentional trim strip physical depth, keeping mating surfaces, clearances and pivots. Recheck suspected flicker in UE with a moving viewpoint.
 
+## Publish a game asset
+
+For a reusable game-ready prop, read `docs/game-assets.md` and `schema/game-asset-1.0.json`. Use `python -m alct asset preview` and `asset build` with a self-contained batch or a pinned Geometry revision. Choose a pivot, physically appropriate bevel and smoothing, material slots, UV strategy and collision. Prefer unwrap for painted maps, box projection for tileable materials. Export the source FBX with `asset export` when needed. Preserve the editable source and recipe. Check the independent reload and run `asset cook` for Windows package acceptance. Record the mesh path, materials, checks and any unverified platforms. Keep standalone publishing separate from level edits.
+
 For playable spaces, use `alct-paper-layout` for routes, level checks and handoff.

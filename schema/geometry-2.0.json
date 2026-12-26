@@ -35,7 +35,7 @@
         "path_cm": {"type": "array", "minItems": 2, "maxItems": 64, "items": {"$ref": "#/$defs/vec"}},
         "inner_radius_cm": {"type": "number", "minimum": 0.05, "maximum": 1000},
         "outer_radius_cm": {"type": "number", "minimum": 0.1, "maximum": 1000},
-        "sides": {"type": "integer", "minimum": 8, "maximum": 48}
+        "sides": {"type": "integer", "minimum": 8}
       }
     },
     "sdf": {
@@ -165,15 +165,15 @@
         {
           "required": ["target", "shape_sha256", "indices", "delta_cm"], "properties": {
             "op": {"const": "mesh.move_vertices"}, "target": {"$ref": "#/$defs/object_id"}, "shape_sha256": {"$ref": "#/$defs/hash"},
-            "indices": {"type": "array", "minItems": 1, "maxItems": 8192, "uniqueItems": true,
-                        "items": {"type": "integer", "minimum": 0, "maximum": 8191}},
+            "indices": {"type": "array", "minItems": 1, "uniqueItems": true,
+                        "items": {"type": "integer", "minimum": 0}},
             "delta_cm": {"$ref": "#/$defs/vec"}
           }
         },
         {
           "required": ["target", "shape_sha256", "index"], "properties": {
             "op": {"const": "mesh.split_face"}, "target": {"$ref": "#/$defs/object_id"}, "shape_sha256": {"$ref": "#/$defs/hash"},
-            "index": {"type": "integer", "minimum": 0, "maximum": 16383}
+            "index": {"type": "integer", "minimum": 0}
           }
         },
         {"$ref": "#/$defs/terrain_grid", "properties": {"op": {"const": "terrain.create"}}},

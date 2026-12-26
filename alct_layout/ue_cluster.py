@@ -42,10 +42,10 @@ def combine_shells(shells, center):
         # Keep touching shells independent. Exact duplicate positions are rejected by the mesh validator.
         nudge = 0
         while any(point in occupied for point in local):
+            if nudge >= 20:
+                return None
             nudge += 1
             local = [(x,y,round(z+.001,6)) for x,y,z in local]
-        if nudge > 20:
-            return None
         base = len(vertices)
         occupied.update(local)
         vertices.extend([list(point) for point in local])
@@ -130,41 +130,31 @@ def grouped_batches(layout, source, objects, definitions, document, keep_individ
                 buckets[key,obj.get("color_hex","")].append((name,obj,shell))
     clusters=0
     for (key,color),members in sorted(buckets.items()):
-        batches=[[]]
-        vertices=triangles=0
-        for member in members:
-            points,faces=member[2]
-            if vertices+len(points)>8192 or triangles+len(faces)>16384:
-                batches.append([])
-                vertices=triangles=0
-            batches[-1].append(member)
-            vertices+=len(points)
-            triangles+=len(faces)
-        for index,batch in enumerate(batches):
-            if len(batch)<2:
-                continue
-            name=f"batch_{key}_{digest(color)[:6]}_{index+1:02d}"
-            ident=stable_id(document,name)
-            if ident in keep_individual:
-                continue
-            buffers=[row[2] for row in batch]
-            bounds=zip(*(p for vertices,_ in buffers for p in vertices))
-            center=[round((min(a)+max(a))/2,6) for a in bounds]
-            shape=combine_shells(buffers,center)
-            if shape is None or not valid_shell(shape["vertices_cm"],shape["triangles"]):
-                continue
-            definition="g_"+digest(shape)[:24]
-            definitions[definition]=shape
-            objects[name]={"uuid":ident,"definition":definition,"location_cm":center,
-                           "cluster_sources":[obj["uuid"] for _,obj,_ in batch]}
-            if key in local_groups:
-                objects[name]["parent"] = local_groups[key]
-            if color:
-                objects[name]["color_hex"]=color
-            for alias,_,_ in batch:
-                del objects[alias]
-            groups[key]["ue_actors"]-=len(batch)-1
-            clusters+=1
+        if len(members)<2:
+            continue
+        # Keep the existing first cluster's stable ID when combining an entire group.
+        name=f"batch_{key}_{digest(color)[:6]}_01"
+        ident=stable_id(document,name)
+        if ident in keep_individual:
+            continue
+        buffers=[row[2] for row in members]
+        bounds=zip(*(p for vertices,_ in buffers for p in vertices))
+        center=[round((min(a)+max(a))/2,6) for a in bounds]
+        shape=combine_shells(buffers,center)
+        if shape is None or not valid_shell(shape["vertices_cm"],shape["triangles"]):
+            continue
+        definition="g_"+digest(shape)[:24]
+        definitions[definition]=shape
+        objects[name]={"uuid":ident,"definition":definition,"location_cm":center,
+                       "cluster_sources":[obj["uuid"] for _,obj,_ in members]}
+        if key in local_groups:
+            objects[name]["parent"] = local_groups[key]
+        if color:
+            objects[name]["color_hex"]=color
+        for alias,_,_ in members:
+            del objects[alias]
+        groups[key]["ue_actors"]-=len(members)-1
+        clusters+=1
     return assigned,list(groups.values()),clusters
 
 

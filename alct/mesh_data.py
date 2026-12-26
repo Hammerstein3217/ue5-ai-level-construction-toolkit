@@ -1,7 +1,6 @@
 """Validation for the closed, explicit triangle-mesh fallback."""
 
 import math
-from collections import Counter
 
 
 def ue_faces(vertices, triangles):
@@ -76,9 +75,9 @@ def split_face(vertices, triangles, index):
 
 
 def valid_shell(vertices, triangles):
-    if not isinstance(vertices, list) or not 4 <= len(vertices) <= 8192:
+    if not isinstance(vertices, list) or len(vertices) < 4:
         return False
-    if not isinstance(triangles, list) or not 4 <= len(triangles) <= 16384:
+    if not isinstance(triangles, list) or len(triangles) < 4:
         return False
     if not all(isinstance(point, list) and len(point) == 3 and
                all(type(value) in (float, int) and -100000 <= value <= 100000 for value in point)
@@ -86,10 +85,13 @@ def valid_shell(vertices, triangles):
         return False
     if len(set(map(tuple, vertices))) != len(vertices):
         return False
-    edges = Counter()
-    used = set()
+    # Keep one integer key per undirected edge even on dense meshes.
+    # The two low-valued flags record which directions have been used.
+    size = len(vertices)
+    edges = {}
+    used = bytearray(size)
     for face in triangles:
-        if not isinstance(face, list) or len(face) != 3 or not all(type(i) is int and 0 <= i < len(vertices) for i in face):
+        if not isinstance(face, list) or len(face) != 3 or not all(type(i) is int and 0 <= i < size for i in face):
             return False
         if len(set(face)) != 3:
             return False
@@ -97,6 +99,11 @@ def valid_shell(vertices, triangles):
         p, q = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
         if math.hypot(*(p[i - 1] * q[i - 2] - p[i - 2] * q[i - 1] for i in range(3))) < 1e-6:
             return False
-        used.update(face)
-        edges.update(zip(face, face[1:] + face[:1]))
-    return len(used) == len(vertices) and all(count == 1 and edges[b, a] == 1 for (a, b), count in edges.items())
+        for u, v in zip(face, face[1:] + face[:1]):
+            used[u] = 1
+            key, direction = (u * size + v, 1) if u < v else (v * size + u, 2)
+            seen = edges.get(key, 0)
+            if seen & direction:
+                return False
+            edges[key] = seen | direction
+    return all(used) and all(seen == 3 for seen in edges.values())

@@ -2,6 +2,8 @@
 
 在 ALCT 完整包根目录执行 `python -m alct`。按[安装指南](geometry-workflow.md)设置 `ALCT_PROJECT` 为目标 `.uproject`，设置 `ALCT_EDITOR` 为对应版本的 `UnrealEditor-Cmd.exe`。也可以在 `geometry` 后传入 `--project` 和 `--editor`。Python CLI 无第三方 Python 依赖。
 
+如需协助用户修改正在编辑的场景，请参照 [ALCT Live](../ue/ALCTLive/README.md) 查询当前会话、关卡和 Actor 版本。先预检计划，协作时优先使用 `--strict`。发生冲突时重新读取目标并核对用户的手工修改。网格包重载会清空编辑器撤销记录，操作前要核对影响范围。
+
 ## 命令入口
 
 | 任务 | 调用 |
@@ -12,8 +14,12 @@
 | 校验批次并预览变更 | `python -m alct geometry execute geometry_demo examples/geometry_batch.json --preview` |
 | 应用批次并验证保存结果 | `python -m alct geometry execute geometry_demo examples/geometry_batch.json` |
 | 使用实际 UE 碰撞查询空间 | `python -m alct geometry raycast geometry_demo 100 0 400 100 0 0` |
+| 预览与发布独立 PBR 游戏资产 | `python -m alct asset preview examples/pipe_socket.asset.json`，通过后用 `asset build` |
+| 验证发布结果、导出源 FBX、验证 Windows 烹制 | `python -m alct asset verify`、`asset export`、`asset cook`，均在最后追加同一资产配置文件 |
 
 上表用 `python` 表示 Python 3.11 或与引擎一起安装的 Python 可执行文件。用可执行文件路径和参数列表调用 CLI。编排器可通过本地命令工具使用这一入口。
+
+制作可打包静态道具时，按[游戏资产手册](game-assets.md)和[资产配置 Schema](../schema/game-asset-1.0.json)选择源几何、材质槽和碰撞。优先从独立批次或固定修订直接发布。记录输出包路径、重载结果和 Cook 依据。生成关卡中的可编辑物体仍使用 `geometry execute`。
 
 按具体参考与编辑需求规划部位和几何单元。用 `alct-agent` Skill 的结构规划记录跟踪部位到几何实例的映射，操作批次继续使用 Geometry 2.0 Schema。用户明确选用已有构件时，使用 `alct detail list` 和 `alct detail build` 生成普通操作批次。
 

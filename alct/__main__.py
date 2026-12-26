@@ -7,6 +7,7 @@ import sys
 from .blockout import BlockoutError, SHAPES, load_json, map_path, validate_plan, vector
 from .core import validate, road_bounds, affected
 from .editor import Editor, read_path
+from .game_asset import ACTIONS as ASSET_ACTIONS
 from .geometry import KINDS, OPS, GeometryDocument, ray_points
 
 
@@ -147,6 +148,11 @@ def main():
     subcommands = parser.add_subparsers(dest="command", required=True)
     capabilities = subcommands.add_parser("capabilities")
     capabilities.add_argument("--geometry-only", action="store_true", help="List Geometry 2.0 without optional catalogs")
+    asset = subcommands.add_parser("asset", help="Publish a standalone PBR Static Mesh from ALCT geometry")
+    asset.add_argument("action", choices=ASSET_ACTIONS)
+    asset.add_argument("file", type=Path, help="Game asset recipe JSON, paths relative to this file")
+    asset.add_argument("--project", default=os.environ.get("ALCT_PROJECT"))
+    asset.add_argument("--editor", default=os.environ.get("ALCT_EDITOR"))
     for command in ("validate", "road-bounds"):
         subcommands.add_parser(command).add_argument("file")
     diff = subcommands.add_parser("diff")
@@ -187,12 +193,15 @@ def main():
                                  "operations": list(OPS), "shapes": list(SHAPES) + sorted(KINDS),
                                  "persistence": "one shared UE map per project and independent source revisions",
                                  "undo_mode": "revision snapshots",
-                                 "collision": "static complex mesh, UE visibility raycast"}}
+                                 "collision": "static complex mesh, UE visibility raycast",
+                                 "mesh_limits": {"vertices": None, "triangles": None},
+                                 "game_asset": {"command": "asset", "actions": ASSET_ACTIONS,
+                                                "schema": "schema/game-asset-1.0.json", "guide": "docs/game-assets.md"}}}
             if not args.geometry_only:
                 from .detail_kits import catalogue
 
                 data.update({
-                    "commands": ["capabilities", "geometry", "blockout", "validate", "road-bounds", "diff", "photo-prop", "detail", "heightmap"],
+                    "commands": ["capabilities", "geometry", "asset", "blockout", "validate", "road-bounds", "diff", "photo-prop", "detail", "heightmap"],
                     "detail_kits": catalogue(),
                     "heightmap": {"format": "r16 little-endian", "height_step_cm": 1,
                                   "horizontal_spacing_cm": [25, 1000], "max_vertices_per_axis": 505,
@@ -218,6 +227,11 @@ def main():
             result.update(ok=data["passed"] if args.action == "quality" else True, data=data)
         elif args.command == "geometry":
             result.update(ok=True, data=run_geometry(args))
+        elif args.command == "asset":
+            from .game_asset import publish
+
+            editor = Editor(args.project or default_project(), args.editor)
+            result.update(ok=True, data=publish(editor, args.file.resolve(), args.action))
         elif args.command == "detail":
             from .detail_kits import catalogue, operation_batch
 
