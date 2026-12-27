@@ -48,11 +48,9 @@ def part_mesh(shape, finish, populate_mesh):
     return mesh
 
 
-def assemble(job, populate_mesh, rotation):
+def source_parts(job, populate_mesh, rotation, *, raw=False):
+    """Evaluate the same shapes and parent-local transforms for either publisher."""
     objects = {row["id"]: row for row in job["objects"]}
-    materials = list(sorted(job["materials"]))
-    result, parts = u.DynamicMesh(), {}
-    result.enable_material_i_ds()
     for obj in objects.values():
         shape, label = obj["shape"], obj["label"]
         if shape["kind"] == "anchor":
@@ -62,13 +60,29 @@ def assemble(job, populate_mesh, rotation):
         settings = dict(job["finish"])
         if "normal_angle_deg" in shape:
             settings["normal_angle_deg"] = shape["normal_angle_deg"]
-        u.log(f"ALCT asset: finishing {label}")
-        parts[label] = finish_geometry(mesh, settings)
-        mesh.clear_material_i_ds(materials.index(job["slots"][label]))
+        if raw:
+            info = {"normal_angle_deg": settings.get("normal_angle_deg", 60)}
+        else:
+            u.log(f"ALCT asset: finishing {label}")
+            info = finish_geometry(mesh, settings)
         parent = obj
         while parent:
             mesh.transform_mesh(u.Transform(location=parent["location_cm"], rotation=rotation(parent)))
             parent = objects.get(parent.get("parent_id"))
+        yield label, mesh, info
+
+
+def assemble(job, populate_mesh, rotation):
+    if job.get("hero_mesh"):
+        from hero_mesh import assemble_hero
+
+        return assemble_hero(job)
+    materials = list(sorted(job["materials"]))
+    result, parts = u.DynamicMesh(), {}
+    result.enable_material_i_ds()
+    for label, mesh, info in source_parts(job, populate_mesh, rotation):
+        parts[label] = info
+        mesh.clear_material_i_ds(materials.index(job["slots"][label]))
         result.append_mesh(mesh, u.Transform())
     result.translate_mesh(u.Vector(*(-v for v in job["pivot_cm"])))
     require(result.get_is_closed_mesh() and result.get_triangle_count() == sum(p["triangles"] for p in parts.values()),
@@ -103,8 +117,9 @@ def build(job, populate_mesh, rotation):
     folder, name = job["folder"], job["name"]
     mesh, info = assemble(job, populate_mesh, rotation)
     slots = []
+    atlas = {} if "hero" in job else None
     for key, spec in sorted(job["materials"].items()):
-        material = build_material(folder, name + "_" + key, spec)
+        material = build_material(folder, name + "_" + key, spec, atlas=atlas)
         slots.append(u.StaticMaterial(material_interface=material, material_slot_name=key))
     options = set_props(u.GeometryScriptCreateNewStaticMeshAssetOptions(), enable_recompute_normals=False,
                         enable_recompute_tangents=True, enable_collision=True, collision_mode=collision_mode(job),
@@ -123,6 +138,8 @@ def build(job, populate_mesh, rotation):
     set_collision(sm, mesh, job)
     LIB.set_metadata_tag(sm, TAG, job["signature"])
     LIB.set_metadata_tag(sm, TAG + ".Triangles", str(info["triangles"]))
+    if "hero_corners" in info:
+        LIB.set_metadata_tag(sm, TAG + ".HeroCorners", info["hero_corners"])
     require(LIB.save_loaded_asset(sm, False), "Could not save the mesh.", "ASSET_BUILD")
     return info
 
@@ -187,10 +204,19 @@ def verify(job):
     require(sm.get_num_triangles(0) > 0 and (job["nanite"] or sm.get_num_triangles(0) == triangles),
             "LOD 0 lost triangles during build.", "ASSET_VERIFY")
     verify_tangents(mesh)
+    expected = LIB.get_metadata_tag(sm, TAG + ".HeroCorners")
+    if expected or job.get("hero_mesh"):
+        from hero_mesh import corner_digest
+
+        require(expected and corner_digest(mesh) == expected,
+                "Hero geometry, UVs, corner normals or material assignments changed on reload.", "ASSET_VERIFY")
     box = sm.get_bounding_box()
     export = {"fbx": export_source(sm)} if job.get("export_fbx") else {}
+    if expected:
+        export["hero_corners"] = expected
     return dict(**export, mesh=path, vertices=mesh.get_vertex_count(), triangles=triangles, lod0_triangles=sm.get_num_triangles(0),
                 bounds_cm=[[p.x, p.y, p.z] for p in (box.min, box.max)], materials=materials,
-                uv0=verify_uv(mesh, 0, job["finish"].get("uv_mode") == "unwrap"), uv1=verify_uv(mesh, 1, True),
+                uv0=verify_uv(mesh, 0, bool(expected) or job["finish"].get("uv_mode") == "unwrap"),
+                uv1=verify_uv(mesh, 1, True),
                 lightmap_resolution=sm.get_editor_property("light_map_resolution"), tangents="MikkTSpace",
                 collision=job["collision"], simple_shapes=count, nanite=job["nanite"])

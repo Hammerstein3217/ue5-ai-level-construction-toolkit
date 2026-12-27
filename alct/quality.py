@@ -1,10 +1,11 @@
 """Reproducible contact, level-surface, and empty-volume checks on ALCT source meshes."""
 
-from bisect import bisect_left
 from functools import lru_cache
 
-from .blockout import BlockoutError, bounded, fields, vector
+from .blockout import BlockoutError, bounded, check_loft, check_profile_cuts, fields, vector
 from .heightfield import ground_sampler
+from .mesh_data import checked_shell
+from .solid_check import winding_contains
 from .tessellation import preview_mesh
 from .transform import axes, transform
 
@@ -77,6 +78,11 @@ def evaluate_checks(plan, checks, *, resolve=None):
         if shape["kind"] in {"asset", "anchor"}:
             raise BlockoutError("INVALID_QUALITY_CHECK",
                                 f"{reference} needs authored geometry or a UE collision trace.")
+        if shape["kind"] == "mesh":
+            shell_info(reference)
+        if shape["kind"] == "profile_loft" and (
+                not check_loft(shape.get("sections")) or not check_profile_cuts(shape)):
+            raise BlockoutError("INVALID_QUALITY_CHECK", f"{reference}: invalid loft walls or cuts.", reference)
         limits = None
         if shape["kind"] == "box":
             half = [value/2 for value in shape["size_cm"]]
@@ -93,6 +99,33 @@ def evaluate_checks(plan, checks, *, resolve=None):
             return [] if value is None else [value]
         return heights_at(triangles(reference), x, y)
 
+    @lru_cache(maxsize=None)
+    def shell_info(reference):
+        # Standalone callers can supply a raw plan. Never let a malformed
+        # overlap cancel its own crossings and masquerade as an empty cavity.
+        shape = by_id[resolve(reference)]["shape"]
+        try:
+            return checked_shell(shape.get("vertices_cm"), shape.get("triangles"))
+        except ValueError as exc:
+            raise BlockoutError("INVALID_QUALITY_CHECK", f"{reference}: {exc}", reference) from exc
+
+    @lru_cache(maxsize=None)
+    def surfaces(reference):
+        faces = triangles(reference)
+        if by_id[resolve(reference)]["shape"]["kind"] != "mesh":
+            return [(0, faces)]
+        return [(depth, [faces[i] for i in indices]) for indices, _, depth in shell_info(reference)]
+
+    def occupied(reference, point):
+        deepest = -1
+        for depth, surface in surfaces(reference):
+            inside = winding_contains(point, surface, boundary=True)
+            if inside is None:  # The wall itself never counts as free space.
+                return True
+            if inside:
+                deepest = max(deepest, depth)
+        return deepest >= 0 and deepest % 2 == 0
+
     results = []
     for row in checks:
         samples = []
@@ -103,19 +136,16 @@ def evaluate_checks(plan, checks, *, resolve=None):
             raise BlockoutError("INVALID_QUALITY_CHECK", "Use Landscape as a support or level surface.", row["id"])
         for point in row["points_cm"]:
             x, y = point[:2]
-            hits = section(row["subject"], x, y)
             measured = None
             if kind == "clearance":
-                z = point[2]
-                span = bisect_left(hits, z)
-                inside = span % 2 == 1 and (span == len(hits) or abs(hits[span]-z)>1e-5)
-                passed = not inside
-            elif kind == "level":
-                measured = hits[-1] - row["elevation_cm"] if hits else None
-                passed = measured is not None and abs(measured) <= row.get("tolerance_cm", 2)
+                passed = not occupied(row["subject"], point)
             else:
-                supports = section(row["support"], x, y)
-                measured = hits[0] - supports[-1] if hits and supports else None
+                hits = section(row["subject"], x, y)
+                if kind == "level":
+                    measured = hits[-1] - row["elevation_cm"] if hits else None
+                else:
+                    supports = section(row["support"], x, y)
+                    measured = hits[0] - supports[-1] if hits and supports else None
                 passed = measured is not None and abs(measured) <= row.get("tolerance_cm", 2)
             samples.append({"point_cm":point,"passed":passed,**({"deviation_cm":None if measured is None
                             else round(measured,4)} if kind != "clearance" else {})})

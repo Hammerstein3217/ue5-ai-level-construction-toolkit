@@ -3,7 +3,7 @@
 from itertools import pairwise
 from math import cos, pi, sin, tau
 
-from .blockout import outline_area
+from .blockout import outline_area, paired_sections, wall_triangles
 
 
 ANCHOR_PREVIEW_BOUNDS = [[-18, -18, -18], [18, 18, 18]]
@@ -28,10 +28,8 @@ class Mesh:
                 self.triangles.append((indices[0], a, b))
 
     def bridge(self, low, high):
-        for i in range(len(low)):
-            j = (i + 1) % len(low)
-            self.face(low[i], low[j], high[j])
-            self.face(low[i], high[j], high[i])
+        for a, b, c in wall_triangles(low, high):
+            self.face(a, c, b)  # Preview uses the opposite winding to UE.
 
     def cap(self, loops, z, upward):
         # Split the planar cap into horizontal trapezoids. Even/odd crossing
@@ -62,7 +60,7 @@ def ring(loop, z, outer=True):
 
 
 def profile(mesh, shape):
-    sections = shape["sections"] if shape["kind"] == "profile_loft" else [
+    sections = paired_sections(shape["sections"]) if shape["kind"] == "profile_loft" else [
         {"outline_cm": shape["outline_cm"], "z_cm": z} for z in (0, shape["height_cm"])
     ]
     for a, b in pairwise(sections):

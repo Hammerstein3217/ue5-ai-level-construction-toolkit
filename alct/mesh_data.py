@@ -1,69 +1,81 @@
-"""Validation for the closed, explicit triangle-mesh fallback."""
+"""Validation and UE winding for closed explicit triangle meshes."""
 
+from collections import OrderedDict
+import hashlib
+import json
 import math
+from threading import Lock
+
+from .solid_check import validate_solid
+
+
+# A definition is inspected during evaluation, compilation, per instance and
+# again by UE. Cache only immutable shell metadata, never mutable coordinates.
+# Content keys protect mesh edits and independent copies of the same source.
+_checked = OrderedDict()
+_cache_lock = Lock()
+_CACHE_FACES = 500000
+
+
+def _fingerprint(vertices, triangles):
+    key = hashlib.sha256()
+    for rows in (vertices, triangles):
+        key.update(len(rows).to_bytes(8, "little"))
+        for index in range(0, len(rows), 8192):
+            key.update(json.dumps(rows[index:index+8192], separators=(",", ":")).encode("ascii"))
+    return key.digest()
+
+
+def checked_shell(vertices, triangles):
+    """Raise a diagnostic for invalid input, otherwise return immutable shell metadata."""
+    if not isinstance(vertices, list) or len(vertices) < 4 or not isinstance(triangles, list) or len(triangles) < 4:
+        raise ValueError("A closed mesh needs at least four vertices and four triangles.")
+    if not all(isinstance(point, list) and len(point) == 3 and
+               all(type(value) in (float, int) and -100000 <= value <= 100000 for value in point)
+               for point in vertices):
+        raise ValueError("Expected finite XYZ vertices within ±100000 cm.")
+    size = len(vertices)
+    if not all(isinstance(face, list) and len(face) == 3 and
+               all(type(i) is int and 0 <= i < size for i in face) for face in triangles):
+        raise ValueError("Expected triangles with valid integer indices.")
+    key = _fingerprint(vertices, triangles)
+    with _cache_lock:
+        if key in _checked:
+            _checked.move_to_end(key)
+            return _checked[key][1]
+    if len(set(map(tuple, vertices))) != size:
+        raise ValueError("Coincident vertices in explicit mesh.")
+    for i, face in enumerate(triangles):
+        a, b, c = (vertices[j] for j in face)
+        p, q = [b[k]-a[k] for k in range(3)], [c[k]-a[k] for k in range(3)]
+        if math.hypot(*(p[k-1]*q[k-2] - p[k-2]*q[k-1] for k in range(3))) < 1e-6:
+            raise ValueError(f"Degenerate triangle {i}.")
+    result = tuple((tuple(faces), volume, depth) for faces, volume, depth in validate_solid(vertices, triangles))
+    if len(triangles) <= _CACHE_FACES:
+        with _cache_lock:
+            _checked[key] = (len(triangles), result)
+            while len(_checked) > 512 or sum(item[0] for item in _checked.values()) > _CACHE_FACES:
+                _checked.popitem(last=False)
+    return result
+
+
+def valid_shell(vertices, triangles):
+    try:
+        checked_shell(vertices, triangles)
+        return True
+    except ValueError:
+        return False
 
 
 def ue_faces(vertices, triangles):
-    """Orient disconnected solids for UE; retain relative winding of enclosed cavity shells."""
-    adjacent = [[] for _ in vertices]
-    for i, face in enumerate(triangles):
-        for v in face:
-            adjacent[v].append(i)
-
-    pending = set(range(len(triangles)))
-    shells = []
-    while pending:
-        faces = [pending.pop()]
-        used = set()
-        for i in faces:
-            for v in triangles[i]:
-                if v not in used:
-                    used.add(v)
-                    for j in adjacent[v]:
-                        if j in pending:
-                            pending.remove(j)
-                            faces.append(j)
-        origin = vertices[triangles[faces[0]][0]]
-        volume = math.fsum(determinant(*(relative(vertices[v], origin) for v in triangles[i])) for i in faces)
-        if volume == 0:
-            raise ValueError("A closed mesh shell has zero signed volume.")
-        bounds = [(min(axis), max(axis)) for axis in zip(*(vertices[v] for v in used))]
-        shells.append((abs(volume), volume > 0, bounds, faces, origin))
-
+    """Orient exterior shells for UE and alternate the sign for each level of containment."""
     result = list(triangles)
-    enclosing = []
-    for _, reverse, bounds, faces, origin in sorted(shells, key=lambda row: -row[0]):
-        for outer_bounds, outer_faces, outer_reverse in reversed(enclosing):
-            if all(a <= c and d <= b for (a, b), (c, d) in zip(outer_bounds, bounds)):
-                # Bounding boxes alone misclassify islands in a concave shell or in a through-hole.
-                angles = []
-                for i in outer_faces:
-                    a, b, c = (relative(vertices[v], origin) for v in triangles[i])
-                    la, lb, lc = math.hypot(*a), math.hypot(*b), math.hypot(*c)
-                    denominator = la*lb*lc + dot(a,b)*lc + dot(b,c)*la + dot(c,a)*lb
-                    angles.append(2 * math.atan2(determinant(a,b,c), denominator))
-                if abs(math.fsum(angles)) > 2 * math.pi:
-                    reverse = outer_reverse
-                    break
-        enclosing.append((bounds, faces, reverse))
-        if reverse:
+    for faces, volume, depth in checked_shell(vertices, triangles):
+        if (volume > 0) != bool(depth % 2):
             for i in faces:
                 a, b, c = triangles[i]
                 result[i] = [a, c, b]
     return result
-
-
-def relative(point, origin):
-    return tuple(a-b for a, b in zip(point, origin))
-
-
-def dot(a, b):
-    return sum(x*y for x, y in zip(a, b))
-
-
-def determinant(a, b, c):
-    return (a[0]*(b[1]*c[2]-b[2]*c[1]) + a[1]*(b[2]*c[0]-b[0]*c[2])
-            + a[2]*(b[0]*c[1]-b[1]*c[0]))
 
 
 def split_face(vertices, triangles, index):
@@ -72,38 +84,3 @@ def split_face(vertices, triangles, index):
     n = len(vertices)
     return {"vertices_cm": vertices + [center],
             "triangles": triangles[:index] + [[a, b, n]] + triangles[index + 1:] + [[b, c, n], [c, a, n]]}
-
-
-def valid_shell(vertices, triangles):
-    if not isinstance(vertices, list) or len(vertices) < 4:
-        return False
-    if not isinstance(triangles, list) or len(triangles) < 4:
-        return False
-    if not all(isinstance(point, list) and len(point) == 3 and
-               all(type(value) in (float, int) and -100000 <= value <= 100000 for value in point)
-               for point in vertices):
-        return False
-    if len(set(map(tuple, vertices))) != len(vertices):
-        return False
-    # Keep one integer key per undirected edge even on dense meshes.
-    # The two low-valued flags record which directions have been used.
-    size = len(vertices)
-    edges = {}
-    used = bytearray(size)
-    for face in triangles:
-        if not isinstance(face, list) or len(face) != 3 or not all(type(i) is int and 0 <= i < size for i in face):
-            return False
-        if len(set(face)) != 3:
-            return False
-        a, b, c = (vertices[i] for i in face)
-        p, q = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
-        if math.hypot(*(p[i - 1] * q[i - 2] - p[i - 2] * q[i - 1] for i in range(3))) < 1e-6:
-            return False
-        for u, v in zip(face, face[1:] + face[:1]):
-            used[u] = 1
-            key, direction = (u * size + v, 1) if u < v else (v * size + u, 2)
-            seen = edges.get(key, 0)
-            if seen & direction:
-                return False
-            edges[key] = seen | direction
-    return all(used) and all(seen == 3 for seen in edges.values())

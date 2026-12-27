@@ -4,11 +4,11 @@
 
 ## 1. 获取发布包
 
-在 [ALCT v0.10.0 发布页](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.10.0) 下载 `ALCT-Paper-Layout-v0.10.0-source.zip` 和 `SHA256SUMS.txt`，校验后解压。
+在 [ALCT v0.11.0 发布页](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.11.0) 下载 `ALCT-Paper-Layout-v0.11.0-source.zip` 和 `SHA256SUMS.txt`，校验后解压。
 
 ```powershell
-$ReleaseDir = 'D:/Downloads/ALCT-v0.10.0'
-$Name = 'ALCT-Paper-Layout-v0.10.0-source.zip'
+$ReleaseDir = 'D:/Downloads/ALCT-v0.11.0'
+$Name = 'ALCT-Paper-Layout-v0.11.0-source.zip'
 $Archive = Join-Path $ReleaseDir $Name
 $Expected = (Get-Content -LiteralPath (Join-Path $ReleaseDir 'SHA256SUMS.txt') |
     Where-Object { $_ -like "*  $Name" } | Select-Object -First 1) -split '\s+' | Select-Object -First 1
@@ -16,7 +16,7 @@ if ((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Expected) {
     throw 'ALCT archive hash mismatch.'
 }
 Expand-Archive -LiteralPath $Archive -DestinationPath 'D:/Tools'
-Set-Location -LiteralPath 'D:/Tools/ALCT-Paper-Layout-v0.10.0'
+Set-Location -LiteralPath 'D:/Tools/ALCT-Paper-Layout-v0.11.0'
 ```
 
 源码包包含工作台、UE 构建脚本、插件源码、Skill、规则与测试。要在打开的 UE 场景中和 AI 协作，可另外安装 [ALCT Live](../ue/ALCTLive/README.md)。发布独立静态道具请参阅 [PBR 游戏资产手册](game-assets.md)。需要已编译的地形插件时，可从 [v0.6.0](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0) 下载与 UE 5.8.4 Win64 对应的 ALCTEditor。其他引擎构建的适配要求见[几何操作手册](geometry-workflow.md)。

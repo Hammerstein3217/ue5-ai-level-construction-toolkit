@@ -2,7 +2,7 @@
 
 ## 安装和检查
 
-1. 解压 v0.10.0 源码包，在 PowerShell 进入包含 `alct`、`ue` 和 `examples` 的目录。可选的工程内安装方式是把 `ue/ALCTEditor` 复制为工程的 `Plugins/ALCTEditor`，或将 v0.6.0 的独立插件包解压到工程的 `Plugins`。确认最终路径为 `Plugins/ALCTEditor/ALCTEditor.uplugin`。如果需要在编辑器中启用插件，可从 **Edit → Plugins** 启用 **AI Level Construction Toolkit Editor** 并重启编辑器。[GitHub Releases](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases)
+1. 解压 v0.11.0 源码包，在 PowerShell 进入包含 `alct`、`ue` 和 `examples` 的目录。可选的工程内安装方式是把 `ue/ALCTEditor` 复制为工程的 `Plugins/ALCTEditor`，或将 v0.6.0 的独立插件包解压到工程的 `Plugins`。确认最终路径为 `Plugins/ALCTEditor/ALCTEditor.uplugin`。如果需要在编辑器中启用插件，可从 **Edit → Plugins** 启用 **AI Level Construction Toolkit Editor** 并重启编辑器。[GitHub Releases](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases)
 2. 将 `$engine` 和 `$env:ALCT_PROJECT` 改成实际的引擎目录和目标工程文件，再运行下列命令。
 
 ```powershell
@@ -80,11 +80,12 @@ UE 坐标以厘米计，正 Z 向上。旋转用 UE 的 `yaw_deg`、`pitch_deg`�
 
 ## 源模型和生成预算
 
-- `extrusion` 和 `profile_loft` 支持验证过的凹轮廓、贯通孔和局部凹痕。放样截面需要有一致的顶点数量和对应顺序。
-- `tube_sweep` 使用圆形内外截面和平行运输框架。给出 2–64 个路径点、内外半径和至少 8 个边段。按近景轮廓需要设置边段，例如 96 或 128。相邻线段须长于外径，转角可达 90°。与非相邻段的全局自交仍需另外检测。
+- `extrusion` 和 `profile_loft` 支持凹轮廓、贯通孔和局部凹痕。放样截面需要有一致的顶点数量和绕序，默认按索引连接。可在每层声明 `point_ids` 明确特征点对应关系。预检按 UE 的侧壁三角形检测自交和堵孔，详见[放样、闭壳与净空](solid-validation.md)。
+- `tube_sweep` 使用圆形内外截面和平行运输框架。给出 2–64 个路径点、内外半径和至少 8 个边段。按近景轮廓需要设置边段，例如 96 或 128。相邻线段须长于外径，转角可达 90°。编译时检查成面后的自交，包括不相邻的管段。
+- `profile_sweep` 和 `bezier_patch` 分别支持沿路径布置实心或空心截面、制作沿曲面法线加厚的面板。详见[变截面扫掠、薄壁和曲面面板](surface-construction.md)。
 - `sdf` 使用负值表示内部。球和盒可做并、差、交和平滑并。显式输入局部 AABB 和采样间距，最多 5 层、64,000 个采样点。拒绝有效域边界切过表面或完全未解析出表面的输入。狭小特征仍需用不同分辨率和实际碰撞复核。
-- `radial_deform` 保留显式网格、管道或 SDF 的源定义。每个控制点用局部中心、半径、位移描述，影响域外顶点不变。最多 16 个控制点，总位移与半径比须小于 0.64。
-- 显式网格、扫掠、SDF 和形变的输出不设固定顶点或三角面预算。拓扑编辑按当前网格实际长度校验索引。显式网格仍须闭合，检查退化、顶点使用及边配对。UE 索引类型、内存、计算时间和独立的 SDF 采样限制仍然适用。全局自交需另行检查。
+- `radial_deform` 保留显式网格、管道、变截面扫掠、曲面面板或 SDF 的源定义。每个控制点用局部中心、半径、位移描述，影响域外顶点不变。最多 16 个控制点，总位移与半径比须小于 0.64。
+- 显式网格、扫掠、SDF 和形变的输出不设固定顶点或三角面预算。拓扑编辑按当前网格实际长度校验索引。每个网格都需闭合，不能自交或出现无拓扑连接的接触。嵌套壳须逐层反转绕序。不同对象之间的装配干涉需要另查。UE 索引类型、内存、计算时间和独立的 SDF 采样限制仍然适用。
 - 显式 `mesh` 可设置 `normal_angle_deg`，默认 60°。新建网格按面积和角度加权，较大的折角保留硬边，UV 使用 100 cm 盒投影。已保存的旧白盒继续可读。独立游戏资产请使用 [asset 发布流程](game-assets.md)，可配置倒角、展开、PBR 材质和碰撞。
 - 共用关卡支持一个 ALCT Landscape。每轴支持 63–504 个网格四边形，以 63 为步长。水平采样间距 25–1,000 cm，垂直量化步长 1 cm。最多 128 个地形补丁。重载时核对源层、合成高度和抽样碰撞。R16 图层支持需要 ALCTEditor 0.5.0。
 

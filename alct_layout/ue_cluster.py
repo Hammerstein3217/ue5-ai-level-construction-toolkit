@@ -3,6 +3,7 @@
 from collections import defaultdict
 from copy import deepcopy
 from functools import lru_cache
+from itertools import product
 import math
 
 from alct.blockout import cross, digest, outline_area
@@ -15,6 +16,9 @@ from .scene import preview_mesh
 
 CELL_CM = 2600
 MAX_BOXES = 96
+# Only an optimization. If exact partitioning costs too much, retain the
+# original components, transforms and collision surfaces as separate actors.
+MAX_PARTITION_CELLS = 8192
 ROLES = {"structure", "furniture", "landmark", "roof", "wall"}
 
 
@@ -32,25 +36,89 @@ def box_mesh(boxes, center):
         location=[a-b for a,b in zip(obj["location_cm"],center)]
         shells.append(([transform(point,pose,location) for point in mesh["vertices"]],
                        [(a,c,b) for a,b,c in mesh["triangles"]]))
-    return combine_shells(shells, (0,0,0))
+    return batch_shape(shells, (0,0,0))
 
 
 def combine_shells(shells, center):
     vertices, triangles, occupied = [], [], set()
     for points,faces in shells:
-        local = [tuple(round(a-b,6) for a,b in zip(point,center)) for point in points]
-        # Keep touching shells independent. Exact duplicate positions are rejected by the mesh validator.
-        nudge = 0
-        while any(point in occupied for point in local):
-            if nudge >= 20:
-                return None
-            nudge += 1
-            local = [(x,y,round(z+.001,6)) for x,y,z in local]
+        local = [tuple(a-b for a,b in zip(point,center)) for point in points]
+        # Leave touching parts as separate actors. A tiny offset could change
+        # contact, duplicate a face or introduce an overlapping pair of shells.
+        if any(point in occupied for point in local):
+            return None
         base = len(vertices)
         occupied.update(local)
         vertices.extend([list(point) for point in local])
         triangles.extend([[base+a,base+b,base+c] for a,b,c in faces])
     return {"kind":"mesh","vertices_cm":vertices,"triangles":triangles,"normal_angle_deg":40}
+
+
+def _joined_boxes(shells, center):
+    """Rebuild only the exposed boundary of locally axis-aligned solid boxes.
+
+    The coordinate planes come from actual box faces. Shared cell corners
+    produce paired edges, including around a smaller footprint on a larger
+    face. No fixed-size voxelization, translations, or gap tolerance.
+    """
+    boxes = []
+    for points, faces in shells:
+        if len(points) != 8 or len(faces) != 12:
+            return None
+        axes = [sorted(set(values)) for values in zip(*points)]
+        if any(len(values) != 2 for values in axes) or set(map(tuple, points)) != set(product(*axes)):
+            return None
+        if not all(any(points[a][k] == points[b][k] == points[c][k] for k in range(3)) for a, b, c in faces):
+            return None
+        boxes.append(axes)
+    cuts = [sorted({value for box in boxes for value in box[k]}) for k in range(3)]
+    index = [{value: i for i, value in enumerate(axis)} for axis in cuts]
+    cells = set()
+    budget = MAX_PARTITION_CELLS
+    for box in boxes:
+        spans = [range(index[k][lo], index[k][hi]) for k, (lo, hi) in enumerate(box)]
+        budget -= math.prod(map(len, spans))
+        if budget < 0:
+            return None
+        cells.update(product(*spans))
+
+    ids, vertices, triangles = {}, [], []
+
+    def vertex(corner):
+        key = tuple(corner)
+        if key not in ids:
+            ids[key] = len(vertices)
+            vertices.append([cuts[k][i] - center[k] for k, i in enumerate(key)])
+        return ids[key]
+
+    for cell in sorted(cells):
+        for axis in range(3):
+            for step in (-1, 1):
+                other = list(cell)
+                other[axis] += step
+                if tuple(other) in cells:
+                    continue
+                ring = []
+                for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    p = list(cell)
+                    p[axis] += int(step > 0)
+                    p[(axis+1) % 3] += u
+                    p[(axis+2) % 3] += v
+                    ring.append(vertex(p))
+                a, b, c, d = ring if step < 0 else ring[::-1]
+                triangles.extend(([a, b, c], [a, c, d]))
+    return {"kind": "mesh", "vertices_cm": vertices, "triangles": triangles, "normal_angle_deg": 40}
+
+
+def batch_shape(shells, center):
+    shape = combine_shells(shells, center)
+    if shape is not None and valid_shell(shape["vertices_cm"], shape["triangles"]):
+        return shape
+    shape = _joined_boxes(shells, center)
+    # Edge-only or point-only contacts still make a non-manifold boundary.
+    if shape is not None and valid_shell(shape["vertices_cm"], shape["triangles"]):
+        return shape
+    return None
 
 
 def prism_shell(shape):
@@ -140,8 +208,8 @@ def grouped_batches(layout, source, objects, definitions, document, keep_individ
         buffers=[row[2] for row in members]
         bounds=zip(*(p for vertices,_ in buffers for p in vertices))
         center=[round((min(a)+max(a))/2,6) for a in bounds]
-        shape=combine_shells(buffers,center)
-        if shape is None or not valid_shell(shape["vertices_cm"],shape["triangles"]):
+        shape=batch_shape(buffers,center)
+        if shape is None:
             continue
         definition="g_"+digest(shape)[:24]
         definitions[definition]=shape

@@ -21,7 +21,7 @@ def cook(stage, source, folder, verified):
     log = root / "cook.log"
     staged = content_path(stage, folder)
     staged.mkdir(parents=True)
-    expected = list(packages(verified))
+    expected = list(dict.fromkeys(packages(verified)))
     for package in expected:
         require(package.rsplit("/", 1)[0] == folder, f"Unexpected dependency {package}.", "ASSET_COOK")
         stem = package.rsplit("/", 1)[1]

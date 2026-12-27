@@ -2,7 +2,7 @@
 
 import unreal as u
 
-from alct.blockout import BlockoutError, cross, outline_area, outline_witness
+from alct.blockout import BlockoutError, cross, outline_area, outline_witness, paired_sections, wall_triangles
 
 
 def append_prism(mesh, outline, start_z, end_z):
@@ -51,9 +51,7 @@ def append_sections(mesh, sections, holes, recesses):
         return list(range(start, len(vertices)))
 
     def walls(low, high):
-        for i in range(len(low)):
-            j = (i + 1) % len(low)
-            faces.extend((u.IntVector(low[i], high[j], low[j]), u.IntVector(low[i], high[i], high[j])))
+        faces.extend(u.IntVector(*face) for face in wall_triangles(low, high))
 
     rings = [ring(s["outline_cm"], s["z_cm"], True) for s in sections]
     for low, high in zip(rings, rings[1:]):
@@ -97,7 +95,7 @@ def build_profile(mesh, shape):
     holes, recesses = shape.get("holes_cm", []), shape.get("recesses", [])
     _, height = profile_bounds(shape)
     if loft:
-        append_sections(mesh, shape["sections"], holes, recesses)
+        append_sections(mesh, paired_sections(shape["sections"]), holes, recesses)
     elif holes or recesses:
         outline = shape["outline_cm"]
         sections = [{"z_cm": z, "outline_cm": outline} for z in (0, height)]

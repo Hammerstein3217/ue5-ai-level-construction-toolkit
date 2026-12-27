@@ -812,6 +812,32 @@ def geometry_owner(actor):
     return next((tag[len(prefix):] for tag in tags(actor) if tag.startswith(prefix)), None)
 
 
+def prepare_geometry_traces():
+    """Resolve LOD data on loaded Geometry assets before querying the shared world.
+
+    The commandlet can see registered components before mesh post-load completes.
+    Query each distinct generated mesh once. Other actors still participate in the
+    actual visibility trace, including actors from other documents and Landscape.
+    """
+    ready = set()
+    for actor in actor_subsystem().get_all_level_actors():
+        if not geometry_owner(actor):
+            continue
+        for component in actor.get_components_by_class(u.StaticMeshComponent):
+            mesh = component.static_mesh
+            require(mesh is not None, "GEOMETRY_NOT_READY", f"Missing static mesh on {actor.get_name()}.")
+            path = mesh.get_path_name()
+            if path in ready:
+                continue
+            try:
+                count = mesh.get_num_triangles(0)
+            except Exception as exc:
+                raise BlockoutError("GEOMETRY_NOT_READY", f"Cannot read LOD0 on {path}: {exc}") from exc
+            require(count and count > 0, "GEOMETRY_NOT_READY", f"Empty LOD0 on {path}.")
+            ready.add(path)
+    return len(ready)
+
+
 def trace_geometry(world, ray):
     hit = u.SystemLibrary.line_trace_single(
         world, u.Vector(*ray["start_cm"]), u.Vector(*ray["end_cm"]),
@@ -831,6 +857,11 @@ def dispatch(job):
     editor = Editor(job["project"], None)
     require(Path(u.Paths.get_project_file_path()).resolve() == editor.project, "WRONG_PROJECT", str(editor.project))
     action = job["action"]
+    if action == "asset_source":
+        from game_asset import source_parts
+        from hero_mesh import export_source
+
+        return export_source(job, source_parts(job, populate_mesh, rotation, raw=True))
     if action in ("asset_build", "asset_verify"):
         from game_asset import build, verify
 
@@ -905,7 +936,9 @@ def dispatch(job):
         }
     if action == "geometry_raycast":
         world = load_level(editor, job["map"])
-        return {"source": "ue_visibility_collision", "hits": [trace_geometry(world, ray) for ray in job["rays"]]}
+        ready = prepare_geometry_traces()
+        return {"source": "ue_visibility_collision", "prepared_meshes": ready,
+                "hits": [trace_geometry(world, ray) for ray in job["rays"]]}
     if action == "probe":
         require(hasattr(u, "ALCTEditorProbe"), "NATIVE_MODULE_UNAVAILABLE", "Build the optional ALCTEditor plugin.")
         world = u.EditorLoadingAndSavingUtils.new_blank_map(False)

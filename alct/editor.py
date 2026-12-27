@@ -156,7 +156,7 @@ class Editor:
             )
         flags = []
         enabled = ["PythonScriptPlugin", "GeometryScripting"]
-        if action in ("asset_build", "asset_verify"):
+        if action in ("asset_source", "asset_build", "asset_verify"):
             flags.extend(["-NoSaveConfig", "-NoAutoSave", "-NoLiveCoding", "-NoAssetRegistryCacheWrite",
                           "-DDC=NoZenLocalFallback"])
         if native_plugin:

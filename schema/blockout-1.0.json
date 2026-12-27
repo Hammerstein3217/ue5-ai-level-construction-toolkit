@@ -81,7 +81,12 @@
                       "type": "object", "additionalProperties": false, "required": ["z_cm", "outline_cm"],
                       "properties": {
                         "z_cm": {"type": "number", "minimum": 0, "maximum": 100000},
-                        "outline_cm": {"$ref": "#/$defs/outline"}
+                        "outline_cm": {"$ref": "#/$defs/outline"},
+                        "point_ids": {
+                          "description": "Optional corresponding feature IDs. All rings must use the same cyclic order.",
+                          "type": "array", "minItems": 3, "maxItems": 192, "uniqueItems": true,
+                          "items": {"type": "string", "minLength": 1, "maxLength": 80}
+                        }
                       }
                     }
                   },

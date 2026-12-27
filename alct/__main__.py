@@ -6,6 +6,7 @@ import sys
 
 from .blockout import BlockoutError, SHAPES, load_json, map_path, validate_plan, vector
 from .core import validate, road_bounds, affected
+from .design import NEAR
 from .editor import Editor, read_path
 from .game_asset import ACTIONS as ASSET_ACTIONS
 from .geometry import KINDS, OPS, GeometryDocument, ray_points
@@ -135,7 +136,8 @@ def run_geometry(args):
             if hit is not None and hit["object_id"] in aliases:
                 hit["alias"] = aliases[hit["object_id"]]
         hits = {"hits": report["hits"]} if args.file else {"hit": report["hits"][0]}
-        return {"revision": head["revision"], "source": report["source"], **hits}
+        return {"revision": head["revision"], "source": report["source"],
+                "prepared_meshes": report.get("prepared_meshes"), **hits}
     if args.offset < 0 or not 1 <= args.limit <= 30:
         raise BlockoutError("INVALID_PAGE", "Offset must be nonnegative and limit between 1 and 30.")
     if args.action == "history":
@@ -148,9 +150,14 @@ def main():
     subcommands = parser.add_subparsers(dest="command", required=True)
     capabilities = subcommands.add_parser("capabilities")
     capabilities.add_argument("--geometry-only", action="store_true", help="List Geometry 2.0 without optional catalogs")
+    from .reference_cli import register
+    register(subcommands)
     asset = subcommands.add_parser("asset", help="Publish a standalone PBR Static Mesh from ALCT geometry")
     asset.add_argument("action", choices=ASSET_ACTIONS)
     asset.add_argument("file", type=Path, help="Game asset recipe JSON, paths relative to this file")
+    asset.add_argument("--quality", choices=("standard", "hero"), help="Override the recipe's asset quality")
+    asset.add_argument("--reviewed", help="Token from asset graybox after inspecting the source views")
+    asset.add_argument("--review-note", help="Observed silhouette, depth, openings and remaining uncertainties")
     asset.add_argument("--project", default=os.environ.get("ALCT_PROJECT"))
     asset.add_argument("--editor", default=os.environ.get("ALCT_EDITOR"))
     for command in ("validate", "road-bounds"):
@@ -196,12 +203,22 @@ def main():
                                  "collision": "static complex mesh, UE visibility raycast",
                                  "mesh_limits": {"vertices": None, "triangles": None},
                                  "game_asset": {"command": "asset", "actions": ASSET_ACTIONS,
+                                                "reference": {"command":"reference",
+                                                              "actions":["discover","extract","analyze","check"],
+                                                              "guide":"docs/reference-workflow.md",
+                                                              "schema":"schema/reference-1.0.json"},
+                                                "quality": ["standard", "hero"], "default_quality": "standard",
+                                                "inferred_hero_uses": list(NEAR),
+                                                "design_guide": "docs/asset-design.md",
+                                                "surface_guide": "docs/surface-construction.md",
+                                                "graybox": "Review raw UE geometry before planned Hero builds.",
+                                                "hero": "Blender retopology, UV check, high-to-low Cycles PBR baking and render review",
                                                 "schema": "schema/game-asset-1.0.json", "guide": "docs/game-assets.md"}}}
             if not args.geometry_only:
                 from .detail_kits import catalogue
 
                 data.update({
-                    "commands": ["capabilities", "geometry", "asset", "blockout", "validate", "road-bounds", "diff", "photo-prop", "detail", "heightmap"],
+                    "commands": ["capabilities", "geometry", "asset", "reference", "blockout", "validate", "road-bounds", "diff", "photo-prop", "detail", "heightmap"],
                     "detail_kits": catalogue(),
                     "heightmap": {"format": "r16 little-endian", "height_step_cm": 1,
                                   "horizontal_spacing_cm": [25, 1000], "max_vertices_per_axis": 505,
@@ -227,11 +244,16 @@ def main():
             result.update(ok=data["passed"] if args.action == "quality" else True, data=data)
         elif args.command == "geometry":
             result.update(ok=True, data=run_geometry(args))
+        elif args.command == "reference":
+            from .reference_cli import run
+            data = run(args, default_project())
+            result.update(ok=data.get("passed", True), data=data)
         elif args.command == "asset":
             from .game_asset import publish
 
             editor = Editor(args.project or default_project(), args.editor)
-            result.update(ok=True, data=publish(editor, args.file.resolve(), args.action))
+            result.update(ok=True, data=publish(editor, args.file.resolve(), args.action, quality=args.quality,
+                                               reviewed=args.reviewed, review_note=args.review_note))
         elif args.command == "detail":
             from .detail_kits import catalogue, operation_batch
 

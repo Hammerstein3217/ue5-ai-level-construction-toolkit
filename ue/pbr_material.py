@@ -130,13 +130,17 @@ def _graph(master, textures, spec, color, scalars):
     _edit.recompile_material(master)
 
 
-def build_material(folder, name, spec):
+def build_material(folder, name, spec, *, atlas=None):
     """Create new packages only. Validation and output reservation belong to the publisher."""
     tools = u.AssetToolsHelpers.get_asset_tools()
     for prefix in ("M_", "MI_"):
         path = f"{folder}/{prefix}{name}"
         _check(not _lib.does_asset_exist(path), f"Material path in use: {path}.")
-    textures = {k: _import_texture(folder, name, k, spec) for k in spec.get("textures", {})}
+    # Hero slots retain independent instances but sample the same three textures.
+    textures = {} if atlas is None else atlas
+    for key in spec.get("textures", {}):
+        if key not in textures:
+            textures[key] = _import_texture(folder, spec.get("atlas_name", name), key, spec)
     color, scalars = _parameters(spec)
     master = tools.create_asset("M_" + name, folder, u.Material, u.MaterialFactoryNew())
     _check(master, f"Could not create M_{name}.")
@@ -184,7 +188,7 @@ def verify_material(material, folder, name, spec):
     for key in maps:
         param = _names[key] + "Map"
         tex = _edit.get_material_instance_texture_parameter_value(material, param)
-        path = f"{folder}/T_{name}_{_names[key]}"
+        path = f"{folder}/T_{spec.get('atlas_name', name)}_{_names[key]}"
         _check(isinstance(tex, u.Texture2D) and _package(tex) == path
                and _edit.get_material_default_texture_parameter_value(master, param) == tex,
                f"Missing or incorrect {param} dependency on {name}.")

@@ -3,39 +3,13 @@
 import math
 from itertools import product
 
-from .blockout import BlockoutError, bounded, fields, vector
+from .blockout import bounded, fields, vector
 from .mesh_data import valid_shell
+from .surface import bezier_patch, cross, dot, fail, frames, mesh, profile_sweep, sub
 
 
-KINDS = {"tube_sweep", "sdf", "radial_deform"}
+KINDS = {"tube_sweep", "profile_sweep", "bezier_patch", "sdf", "radial_deform"}
 ENGINE_VERSION = 1
-
-
-def fail(message, code="INVALID_SHAPE"):
-    raise BlockoutError(code, message)
-
-
-def sub(a, b):
-    return tuple(x - y for x, y in zip(a, b))
-
-
-def dot(a, b):
-    return sum(x * y for x, y in zip(a, b))
-
-
-def cross(a, b):
-    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-
-
-def unit(a):
-    length = math.hypot(*a)
-    if length <= 1e-8:
-        fail("A path frame is degenerate.")
-    return tuple(x / length for x in a)
-
-
-def mesh(vertices, triangles):
-    return {"kind": "mesh", "vertices_cm": [list(point) for point in vertices], "triangles": triangles}
 
 
 def tube(shape):
@@ -50,28 +24,8 @@ def tube(shape):
         fail("Tube triangle indices cannot be represented by UE int32 arrays.")
     if any(math.dist(a, b) <= 2 * outer for a, b in zip(path, path[1:])):
         fail("A tube segment is too short for the requested radius.")
-    segments = [sub(b, a) for a, b in zip(path, path[1:])]
-    # Check before normalization, allowing only roundoff at the right-angle boundary.
-    if any(math.fsum(x * y for x, y in zip(a, b)) < -8 * math.ulp(math.hypot(*a) * math.hypot(*b))
-           for a, b in zip(segments, segments[1:])):
-        fail("Path turns above 90 degrees require a separate joint.")
-    directions = [unit(segment) for segment in segments]
-    tangents = directions[:1] + [unit(tuple(x + y for x, y in zip(a, b)))
-                                  for a, b in zip(directions, directions[1:])] + directions[-1:]
-    axes = [(1, 0, 0), (0, 1, 0), (0, 0, 1)]
-    axis = min(axes, key=lambda a: abs(dot(a, tangents[0])))
-    normal = unit(cross(tangents[0], axis))
     vertices, triangles = [], []
-    for point, tangent in zip(path, tangents):
-        # Rotate the previous frame by the shortest arc between tangents.
-        if vertices:
-            axis = cross(previous, tangent)
-            correction = cross(axis, normal)
-            correction2 = cross(axis, correction)
-            factor = 1 / (1 + dot(previous, tangent))
-            normal = unit(tuple(n + c + v * factor for n, c, v in zip(normal, correction, correction2)))
-        previous = tangent
-        binormal = cross(tangent, normal)
+    for point, normal, binormal in frames(path):
         for radius in (outer, inner):
             for i in range(sides):
                 angle = math.tau * i / sides
@@ -214,8 +168,8 @@ def deform(shape):
     if not fields(shape, {"kind", "base", "controls"}):
         fail("Provide base and controls for a radial deformation.")
     base, controls = shape["base"], shape["controls"]
-    if not isinstance(base, dict) or base.get("kind") not in ("mesh", "tube_sweep", "sdf"):
-        fail("A radial deformation accepts an explicit mesh, sweep or SDF base.")
+    if not isinstance(base, dict) or base.get("kind") not in ("mesh", "tube_sweep", "sdf", "profile_sweep", "bezier_patch"):
+        fail("A radial deformation accepts an explicit mesh, sweep, Bezier patch or SDF base.")
     if not isinstance(controls, list) or not 1 <= len(controls) <= 16:
         fail("Use 1 to 16 deformation controls.")
     for control in controls:
@@ -245,6 +199,10 @@ def deform(shape):
 
 
 def evaluate(shape):
+    if shape["kind"] == "profile_sweep":
+        return profile_sweep(shape)
+    if shape["kind"] == "bezier_patch":
+        return bezier_patch(shape)
     if shape["kind"] == "tube_sweep":
         return tube(shape)
     if shape["kind"] == "sdf":

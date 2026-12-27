@@ -1,0 +1,52 @@
+{
+  "schema_version": "1.0", "name": "ReviewedSocket",
+  "source": {"batch": "pipe_socket.geometry.json"},
+  "design": {
+    "use": "closeup",
+    "groups": {
+      "plate": {
+        "objects": ["base"], "form": "primitive", "basis": "specified",
+        "evidence": "Rectangular mounting plate, turned ninety degrees in the assembly.",
+        "reason": "The slab has straight sides and constant thickness.",
+        "size_cm": [18, 24, 1.8], "tolerance_cm": 0.02
+      },
+      "neck": {
+        "objects": ["pipe"], "form": "shell", "basis": "specified",
+        "evidence": "Hollow straight neck. The inner and outer walls must remain visible.",
+        "reason": "A circular tube keeps the two concentric boundaries editable.",
+        "focus": true, "tolerance_cm": 0.03,
+        "probes": [
+          {"axis": "y", "at_cm": [0,4], "hits_cm": [-5.4,-4.7,4.7,5.4]},
+          {"axis": "x", "at_cm": [0,11], "hits_cm": [-5.4,-4.7,4.7,5.4]},
+          {"axis": "z", "at_cm": [0,0], "hits_cm": []}
+        ]
+      },
+      "lip": {
+        "objects": ["rim"], "form": "primitive", "basis": "designed",
+        "evidence": "Rounded mouth with a clear central opening.",
+        "reason": "Toroidal lip provides the same curvature all around.",
+        "size_cm": [12.26, 12.26, 2], "tolerance_cm": 0.06,
+        "probes": [{"axis": "z", "at_cm": [0,0], "hits_cm": []}]
+      },
+      "fasteners": {
+        "objects": ["bolt_0","bolt_1","bolt_2","bolt_3"], "form": "constant", "basis": "specified",
+        "evidence": "Four identical hexagonal heads with different rotations.",
+        "reason": "Instance a shared straight extrusion and retain independent local positions.",
+        "tolerance_cm": 0.02,
+        "probes": [{"axis": "z", "at_cm": [6,-9], "hits_cm": [1.8,3]}]
+      }
+    }
+  },
+  "materials": {
+    "Paint": {"base_color": [0.038,0.12,0.153], "roughness": 0.38, "metallic": 0.05},
+    "Steel": {"base_color": [0.57,0.6,0.63], "roughness": 0.27, "metallic": 1}
+  },
+  "slots": {"base":"Paint","pipe":"Paint","rim":"Steel","bolt_0":"Steel","bolt_1":"Steel","bolt_2":"Steel","bolt_3":"Steel"},
+  "collision": "box",
+  "finish": {
+    "bevel_cm": 0.08, "bevel_segments": 3, "normal_angle_deg": 52, "bevel_angle_deg": 55,
+    "part_bevels": {"rim":{"bevel_cm":0},"base":{"bevel_cm":0.06}},
+    "uv_mode": "unwrap", "chord_error_cm": 0.012
+  },
+  "hero": {"resolution": 1024, "samples": 6, "review_size": 640}
+}

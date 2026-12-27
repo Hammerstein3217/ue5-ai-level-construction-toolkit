@@ -27,6 +27,9 @@ def main():
     asset = actions.add_parser("asset", help="发布和验证可打包的 PBR 静态网格")
     asset.add_argument("step", choices=ASSET_ACTIONS)
     asset.add_argument("recipe", type=Path)
+    asset.add_argument("--quality", choices=("standard", "hero"), help="高精度 hero 档使用 Blender 后台精修和烘焙")
+    asset.add_argument("--reviewed", help="本轮灰模验收返回的令牌")
+    asset.add_argument("--review-note", help="核对灰模后的观察结果与局限")
     args = parser.parse_args()
     cfg = read_path(args.config)
     project = Path(cfg["project"])
@@ -36,7 +39,8 @@ def main():
         from alct.game_asset import publish
 
         try:
-            data = publish(Editor(project, cfg["editor"]), args.recipe.resolve(), args.step)
+            data = publish(Editor(project, cfg["editor"]), args.recipe.resolve(), args.step,
+                           quality=args.quality, reviewed=args.reviewed, review_note=args.review_note)
         except (BlockoutError, OSError, ValueError, TypeError, KeyError) as exc:
             parser.exit(1, str(exc) + "\n")
         print(json.dumps(data, ensure_ascii=False))

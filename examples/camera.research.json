@@ -1,0 +1,11 @@
+{
+  "subject": {
+    "name": "Nikon F3", "kind": "real", "aliases": ["尼康 F3"], "official_domains": ["nikon.com"]
+  },
+  "parts": {
+    "finder": {
+      "part": "viewfinder", "feature": "camera viewfinder eyepiece", "aliases": ["取景器目镜","camera eyecup"],
+      "confidence": "tentative", "detail": "eyepiece rim", "angle": "rear close-up"
+    }
+  }
+}

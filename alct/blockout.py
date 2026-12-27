@@ -154,11 +154,84 @@ def check_holes(outline, holes):
     return True
 
 
-def check_loft(sections):
+def paired_sections(sections):
+    """Keep authored indices unless every ring explicitly names its features."""
+    if not any("point_ids" in section for section in sections):
+        return sections
+    result = []
+    for level, section in enumerate(sections):
+        names = section.get("point_ids")
+        loop = section["outline_cm"]
+        if (not isinstance(names, list) or len(names) != len(loop)
+                or not all(isinstance(s, str) and s.strip() and len(s) <= 80 for s in names)
+                or len(set(names)) != len(names)):
+            raise ValueError(f"Section {level} needs a unique point_ids entry for each outline point.")
+        if level == 0:
+            order = names
+        if order[0] not in names:
+            raise ValueError(f"Section {level} is missing the first point_ids feature.")
+        offset = names.index(order[0])
+        if names[offset:] + names[:offset] != order:
+            raise ValueError(f"Section {level} must preserve the cyclic order of point_ids.")
+        result.append({**section, "point_ids": order, "outline_cm": loop[offset:] + loop[:offset]})
+    return result
+
+
+def wall_triangles(low, high):
+    """The same diagonal and vertex correspondence for preflight, preview and UE."""
+    for i in range(len(low)):
+        j = (i+1) % len(low)
+        yield low[i], high[j], low[j]
+        yield low[i], high[i], high[j]
+
+
+def _loft_surface(sections, holes=(), recesses=()):
+    """Use exactly UE's ring orientation, index correspondence and diagonal.
+
+    The end caps are planar simple polygons checked separately. For a cut,
+    test the entire wall down to the actual floor. Looking only at authored
+    levels, middle slices or a centre ray can miss a partially blocked hole.
+    """
+    from .solid_check import check_surface
+
+    points, faces = [], []
+
+    def ring(loop, z, outer):
+        start = len(points)
+        order = 1 if (outline_area(loop) > 0) == outer else -1
+        points.extend((x, y, z) for x, y in loop[::order])
+        return range(start, len(points))
+
+    rings = [ring(s["outline_cm"], s["z_cm"], True) for s in sections]
+    for lower, upper in zip(rings, rings[1:]):
+        faces.extend(wall_triangles(lower, upper))
+    if not holes and not recesses:
+        check_surface(points, faces)
+        return
+    wall_count = len(faces)
+    height = sections[-1]["z_cm"]
+    for loop in holes:
+        faces.extend(wall_triangles(ring(loop, 0, False), ring(loop, height, False)))
+    for recess in recesses:
+        loop, depth = recess["outline_cm"], recess["depth_cm"]
+        low, high = (0, depth) if recess["side"] == "start" else (height-depth, height)
+        faces.extend(wall_triangles(ring(loop, low, False), ring(loop, high, False)))
+    # Outer wall pairs were checked by check_loft. Straight cut walls are
+    # mutually disjoint by check_holes and only need testing against the loft.
+    check_surface(points, faces, groups=[0]*wall_count + [1]*(len(faces)-wall_count))
+
+
+def check_loft(sections, *, diagnose=False):
     if not isinstance(sections, list) or not 2 <= len(sections) <= 16:
         return False
-    if not all(fields(s, {"z_cm", "outline_cm"}) and bounded(s["z_cm"], 0, 100000)
+    if not all(fields(s, {"z_cm", "outline_cm"}, {"point_ids"}) and bounded(s["z_cm"], 0, 100000)
                and check_outline(s["outline_cm"]) for s in sections):
+        return False
+    try:
+        sections = paired_sections(sections)
+    except ValueError:
+        if diagnose:
+            raise
         return False
     first = sections[0]["outline_cm"]
     if sections[0]["z_cm"] != 0:
@@ -167,25 +240,38 @@ def check_loft(sections):
         a, b = lower["outline_cm"], upper["outline_cm"]
         if upper["z_cm"] - lower["z_cm"] < 0.049999 or len(b) != len(first) or outline_area(a) * outline_area(b) <= 0:
             return False
-        # A corresponding pair can still cross between otherwise valid sections.
-        midpoint = [[(x + xx) / 2, (y + yy) / 2] for (x, y), (xx, yy) in zip(a, b)]
-        if not check_outline(midpoint):
-            return False
+    try:
+        _loft_surface(sections)
+    except ValueError:
+        if diagnose:
+            raise
+        return False
     return True
 
 
-def check_profile_cuts(shape):
+def check_profile_cuts(shape, *, diagnose=False):
     holes = shape.get("holes_cm", [])
     recesses = shape.get("recesses", [])
     if not isinstance(holes, list) or not isinstance(recesses, list) or len(holes) + len(recesses) > 24:
         return False
+    if not holes and not recesses:
+        return True
     loft = shape["kind"] == "profile_loft"
     height = shape["sections"][-1]["z_cm"] if loft else shape["height_cm"]
     if not all(fields(r, {"outline_cm", "depth_cm", "side"}) and r["side"] in ("start", "end")
                and bounded(r["depth_cm"], 0.05, height - 0.05) for r in recesses):
         return False
     outlines = [s["outline_cm"] for s in shape["sections"]] if loft else [shape["outline_cm"]]
-    return all(check_holes(outline, holes + [r["outline_cm"] for r in recesses]) for outline in outlines)
+    if not all(check_holes(outline, holes + [r["outline_cm"] for r in recesses]) for outline in outlines):
+        return False
+    if loft:
+        try:
+            _loft_surface(paired_sections(shape["sections"]), holes, recesses)
+        except ValueError:
+            if diagnose:
+                raise
+            return False
+    return True
 
 
 def validate_plan(plan):
@@ -284,21 +370,33 @@ def validate_plan(plan):
             bounded(shape["height_cm"], 0.05, 100000) and check_outline(shape["outline_cm"])
         ):
             fail("extrusion needs a simple 3- to 192-point XY outline and height of 0.05 to 100000 cm.", ident)
-        if kind == "profile_loft" and not check_loft(shape["sections"]):
-            fail("profile_loft needs 2 to 16 ordered sections with simple corresponding outlines.", ident)
-        if profile_fields and not check_profile_cuts(shape):
-            fail("profile openings and recesses must be disjoint, inside the outline and within the depth.", ident)
+        if kind == "profile_loft":
+            try:
+                valid = check_loft(shape["sections"], diagnose=True)
+            except ValueError as exc:
+                fail(f"profile_loft corresponding side walls are invalid. {exc}", ident)
+            if not valid:
+                fail("profile_loft needs 2 to 16 ordered sections with simple corresponding outlines.", ident)
+        if profile_fields:
+            try:
+                valid = check_profile_cuts(shape, diagnose=True)
+            except ValueError as exc:
+                fail(f"Loft side obstructs an opening or recess. {exc}", ident)
+            if not valid:
+                fail("profile openings and recesses must be disjoint, inside the outline and within the depth.", ident)
         if kind == "asset" and not (
             isinstance(shape["path"], str) and len(shape["path"]) <= 240 and ASSET_PATH.fullmatch(shape["path"])
         ):
             fail("asset needs a UE package path, for example /Engine/BasicShapes/Cube.", ident)
         if kind == "mesh":
-            from .mesh_data import valid_shell
+            from .mesh_data import checked_shell
 
             if "normal_angle_deg" in shape and not bounded(shape["normal_angle_deg"], 1, 175):
                 fail("normal_angle_deg must be between 1 and 175.", ident)
-            if not valid_shell(shape["vertices_cm"], shape["triangles"]):
-                fail("mesh requires finite, nondegenerate triangles with paired, consistently oriented edges.", ident)
+            try:
+                checked_shell(shape["vertices_cm"], shape["triangles"])
+            except ValueError as exc:
+                fail(f"Invalid closed mesh. {exc}", ident)
     parents = {obj["id"]: obj.get("parent_id") for obj in plan["objects"]}
     for ident, parent in parents.items():
         visited = {ident}

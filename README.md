@@ -8,15 +8,18 @@
 | **城市街区规划** | 在城市街区配置下，先审查道路层级、建筑入口、地块、步行和车行动线，再按可追溯的规划记录生成或修改布局。可在构建时按主路、支路等分组合并静态几何，草案仍可按源构件编辑。 |
 | **Geometry 2.0** | 通过批次操作创建参数形体、拉伸、放样和显式网格。支持定义与实例复用、局部变换、形状与拓扑编辑、组合、查询、版本记录和撤销重做。 |
 | **[ALCT Live](ue/ALCTLive/README.md)** | 在已打开的 UE 项目里用 CLI 查询 Actor、独立截图、预检并分批摆放物件。可检查编辑冲突、按任务撤销，也可替换同路径网格。 |
+| **[资产参考与误差反馈](docs/reference-workflow.md)** | 按具体对象和局部通用结构两路补查资料，提取图像特征，冻结建模决策，自动对照正交或透视参考并标出失败部位。 |
 | **[PBR 游戏资产](docs/game-assets.md)** | 将单个形状、Geometry 批次或指定修订发布为 UE 静态网格，支持倒角、加权法线、双 UV、材质实例、碰撞、Nanite、FBX 导出和独立 Windows Cook。 |
 | **Landscape** | 导入 16 位 R16 高度图，或从已保存的 UE Level 读取 ALCT 托管地形。生成层与手工雕刻层分别保存，可还原到另一关卡。 |
 | **UE 构建和校验** | 在构建前展示目标和改动范围。保存关卡后独立重载并核对 Actor 与构建记录。 |
 
 AI 从当前输入判断物体结构与拆分粒度，并记录部位与 Geometry ID 的对应关系。Geometry 2.0 执行可查询的通用几何操作。场景指导由 Paper Layout 的通用关卡、室内关卡或城市街区配置提供。现有构件库可由用户显式选用。
 
+用户要求高精度、精修或特写，或使用场景需要第一人称近看和展示时，`alct-agent` 自动选用 [Hero 档](docs/game-assets.md#高精度硬表面道具)。先按[建模规划与灰模验收](docs/asset-design.md)核对 UE 原始截面与轮廓，再由后台 Blender 5.x 逐件处理倒角、低模、UV 和烘焙。`Hero.blend` 保留高低模，UE 只发布低模和材质。白盒和指定普通档不调用 Blender。变截面扫掠、薄壁和曲面开槽见[构造示例](docs/surface-construction.md)。
+
 ## 开始使用
 
-从 [v0.10.0 发布页](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.10.0) 下载源码与规则包，或克隆默认分支。场景协作、资产发布和高密度网格的变化见[中文更新日志](CHANGELOG.md)。地形扩展沿用 [v0.6.0 的 ALCTEditor 插件](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0)，其 Win64 二进制对应 UE 5.8.4。
+从 [v0.11.0 发布页](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.11.0) 下载源码与规则包，或克隆默认分支。参考图分析、Hero 精修和实体几何的变化见[中文更新日志](CHANGELOG.md)。地形扩展沿用 [v0.6.0 的 ALCTEditor 插件](https://github.com/Hammerstein3217/ue5-ai-level-construction-toolkit/releases/tag/v0.6.0)，其 Win64 二进制对应 UE 5.8.4。
 
 需要边编辑边协作时，另下载 `ALCTLive-v1.1-UE5.8.4-Win64.zip` 或编译源码包中的 `ue/ALCTLive`。按[安装说明](ue/ALCTLive/README.md)启用插件。普通布局构建和 PBR 资产发布不依赖 Live。
 

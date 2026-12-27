@@ -26,9 +26,91 @@
     },
     "nanite": {"type": "boolean"},
     "collision": {"enum": ["box", "convex", "complex"]},
+    "quality": {"enum": ["standard", "hero"], "default":"standard", "description": "Only default to standard without a near-view design. An explicit setting overrides the inferred quality."},
+    "design": {"$ref": "#/$defs/design"},
+    "hero": {"$ref": "#/$defs/hero"},
     "finish": {"$ref": "#/$defs/finish"}
   },
+  "dependentSchemas": {
+    "hero": {"$ref": "#/$defs/usesHero"}
+  },
+  "allOf": [
+    {
+      "if": {"required":["finish"], "properties":{"finish":{"required":["part_bevels"]}}},
+      "then": {"$ref":"#/$defs/usesHero"}
+    },
+    {
+      "if": {"required":["design"], "$ref":"#/$defs/usesHero"},
+      "then": {"properties":{"design":{"required":["groups"],"properties":{
+        "groups":{"additionalProperties":{
+          "required":["tolerance_cm"], "anyOf":[{"required":["size_cm"]},{"required":["probes"]}]
+        }}
+      }}}}
+    }
+  ],
   "$defs": {
+    "usesHero": {"anyOf":[
+      {"required":["quality"],"properties":{"quality":{"const":"hero"}}},
+      {"required":["design"],"not":{"required":["quality"]},
+       "properties":{"design":{"properties":{"use":{"enum":["first_person","showcase","closeup"]}}}}}
+    ]},
+    "design": {
+      "type":"object", "additionalProperties":false, "required":["use"],
+      "properties":{
+        "use":{"enum":["blockout","standard","background","closeup","first_person","showcase"]},
+        "reference":{
+          "type":"object","additionalProperties":false,"required":["file","lock"],
+          "properties":{"file":{"$ref":"#/$defs/text"},"lock":{"type":"string","pattern":"^[a-f0-9]{64}$"}}
+        },
+        "groups":{"type":"object","minProperties":1,"propertyNames":{"$ref":"#/$defs/text"},
+                  "additionalProperties":{"$ref":"#/$defs/group"}}
+      }
+    },
+    "text":{"type":"string","pattern":"\\S"},
+    "group": {
+      "type":"object", "additionalProperties":false,
+      "required":["objects","form","basis","evidence","reason"],
+      "properties":{
+        "objects":{"type":"array","minItems":1,"uniqueItems":true,
+                   "items":{"$ref":"geometry-2.0.json#/$defs/alias"}},
+        "form":{"enum":["primitive","constant","varying","sweep","shell","surface","assembly"]},
+        "basis":{"enum":["observed","specified","inferred","designed"]},
+        "evidence":{"$ref":"#/$defs/text"}, "reason":{"$ref":"#/$defs/text"},
+        "focus":{"type":"boolean"},
+        "size_cm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number","minimum":1e-8,"maximum":1e7}},
+        "tolerance_cm":{"type":"number","minimum":0,"maximum":1e6},
+        "probes":{"type":"array","items":{"$ref":"#/$defs/probe"}}
+      }
+    },
+    "probe":{
+      "type":"object","additionalProperties":false,"required":["axis","at_cm","hits_cm"],
+      "properties":{
+        "axis":{"enum":["x","y","z"]},
+        "at_cm":{"type":"array","minItems":2,"maxItems":2,"items":{"$ref":"#/$defs/coordinate"}},
+        "hits_cm":{"type":"array","uniqueItems":true,"items":{"$ref":"#/$defs/coordinate"}}
+      }
+    },
+    "coordinate":{"type":"number","minimum":-1e7,"maximum":1e7},
+    "hero": {
+      "description": "Blender retopology and Cycles high-to-low baking. Packed runtime UVs.",
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "resolution": {"type": "integer", "enum": [128, 256, 512, 1024, 2048, 4096], "default": 1024},
+        "samples": {"type": "integer", "minimum": 1, "maximum": 128, "default": 8},
+        "review_size": {"type": "integer", "minimum": 256, "maximum": 2048, "default": 640},
+        "rounds": {"type": "integer", "minimum": 2, "maximum": 5, "default": 2},
+        "detail": {"$ref": "#/$defs/factor", "default": 0.35},
+        "wear": {"$ref": "#/$defs/factor", "default": 0.12},
+        "low_ratio": {"type": "number", "minimum": 0.05, "maximum": 1, "default": 0.35,
+          "description": "Target fraction of triangles to keep. Topology and shape tolerance take priority."},
+        "max_deviation_cm": {"type": "number", "minimum": 0, "maximum": 100000, "default": 0,
+          "description": "Limit for sampled two-way surface distance per part. Zero selects automatic tolerance."},
+        "cage_cm": {"type": "number", "minimum": 0, "maximum": 100000, "default": 0,
+          "description": "Cycles cage extrusion. Zero enables measured sizing and retries."},
+        "source_uv_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$",
+          "description": "mesh_uv_sha256 from the hero review whose UV atlas was used to author input maps."}
+      }
+    },
     "name": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,39}$"},
     "source": {
       "oneOf": [
@@ -88,6 +170,17 @@
     "finish": {
       "type": "object", "additionalProperties": false,
       "properties": {
+        "part_bevels": {
+          "type": "object", "propertyNames": {"$ref":"geometry-2.0.json#/$defs/alias"},
+          "additionalProperties": {
+            "type":"object","minProperties":1,"additionalProperties":false,
+            "properties":{
+              "bevel_cm":{"type":"number","minimum":0,"maximum":1000},
+              "bevel_segments":{"type":"integer","minimum":1,"maximum":16},
+              "bevel_angle_deg":{"$ref":"#/$defs/angle"}
+            }
+          }
+        },
         "bevel_cm": {"type": "number", "minimum": 0, "maximum": 1000},
         "bevel_segments": {"type": "integer", "minimum": 1, "maximum": 16},
         "bevel_angle_deg": {"$ref": "#/$defs/angle"},

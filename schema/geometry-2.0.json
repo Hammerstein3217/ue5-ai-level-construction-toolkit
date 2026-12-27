@@ -24,8 +24,62 @@
     "shape": {
       "oneOf": [
         {"$ref": "blockout-1.0.json#/properties/objects/items/properties/shape"},
-        {"$ref": "#/$defs/tube"}, {"$ref": "#/$defs/sdf"}, {"$ref": "#/$defs/deform"}
+        {"$ref": "#/$defs/tube"}, {"$ref": "#/$defs/sdf"}, {"$ref": "#/$defs/deform"},
+        {"$ref": "#/$defs/profile_sweep"}, {"$ref": "#/$defs/bezier_patch"}
       ]
+    },
+    "profile_sweep": {
+      "description": "Closed sweep. Use one profile for all path points or one per point, with matching indices and winding.",
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "path_cm", "profiles_cm"],
+      "properties": {
+        "kind": {"const": "profile_sweep"},
+        "path_cm": {"type": "array", "minItems": 2, "maxItems": 64,
+          "items": {"type": "array", "minItems": 3, "maxItems": 3,
+            "items": {"type": "number", "minimum": -90000, "maximum": 90000}}},
+        "profiles_cm": {"type": "array", "minItems": 1, "maxItems": 64,
+          "items": {"$ref": "blockout-1.0.json#/$defs/outline"}},
+        "first_axis": {"$ref": "#/$defs/vec", "description": "Projected onto the first section plane as its local X axis."},
+        "wall_cm": {"type": "number", "minimum": 0.05, "maximum": 100000,
+          "description": "Inset each section by this edge distance and leave both ends open. Omit for a capped solid."},
+        "normal_angle_deg": {"type": "number", "minimum": 1, "maximum": 175},
+        "fillets": {"type": "array", "maxItems": 192,
+          "description": "Selected original profile corners, indexed from zero. Each section after rounding must have at most 192 points.",
+          "items": {"type": "object", "additionalProperties": false, "required": ["index", "radius_cm", "segments"],
+            "properties": {
+              "index": {"type": "integer", "minimum": 0, "maximum": 191},
+              "radius_cm": {"type": "number", "minimum": 0.05, "maximum": 100000},
+              "segments": {"type": "integer", "minimum": 1, "maximum": 32}
+            }}}
+      }
+    },
+    "bezier_patch": {
+      "description": "Bicubic Bezier panel. Control points are rows of constant V with U varying across columns. Back faces offset opposite dU cross dV.",
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "control_points_cm", "segments", "thickness_cm"],
+      "properties": {
+        "kind": {"const": "bezier_patch"},
+        "control_points_cm": {"type": "array", "minItems": 4, "maxItems": 4,
+          "items": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"$ref": "#/$defs/vec"}}},
+        "segments": {"type": "array", "minItems": 2, "maxItems": 2,
+          "items": {"type": "integer", "minimum": 1, "maximum": 64}},
+        "thickness_cm": {"type": "number", "minimum": 0.05, "maximum": 100000},
+        "normal_angle_deg": {"type": "number", "minimum": 1, "maximum": 175},
+        "cuts": {"type": "array", "maxItems": 12,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["kind", "uv_bounds"],
+            "properties": {
+              "kind": {"enum": ["hole", "recess"]},
+              "uv_bounds": {"type": "array", "minItems": 4, "maxItems": 4,
+                "description": "Disjoint, interior rectangle [u0, v0, u1, v1] in the surface parameter domain.",
+                "items": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1}},
+              "depth_cm": {"type": "number", "minimum": 0.05, "maximum": 99999.95}
+            },
+            "if": {"properties": {"kind": {"const": "recess"}}},
+            "then": {"required": ["depth_cm"]},
+            "else": {"not": {"required": ["depth_cm"]}}
+          }}
+      }
     },
     "tube": {
       "type": "object", "additionalProperties": false,
@@ -71,7 +125,8 @@
       "type": "object", "additionalProperties": false, "required": ["kind", "base", "controls"],
       "properties": {
         "kind": {"const": "radial_deform"},
-        "base": {"oneOf": [{"$ref": "blockout-1.0.json#/$defs/mesh"}, {"$ref": "#/$defs/tube"}, {"$ref": "#/$defs/sdf"}]},
+        "base": {"oneOf": [{"$ref": "blockout-1.0.json#/$defs/mesh"}, {"$ref": "#/$defs/tube"}, {"$ref": "#/$defs/sdf"},
+                           {"$ref": "#/$defs/profile_sweep"}, {"$ref": "#/$defs/bezier_patch"}]},
         "controls": {
           "type": "array", "minItems": 1, "maxItems": 16,
           "items": {

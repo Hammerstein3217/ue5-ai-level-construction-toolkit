@@ -11,7 +11,7 @@ from .geometry import ENGINE_VERSION, GeometryDocument, blank, compiled, next_co
 
 # Bump this when baked output changes. Previous versions may still be in use in levels.
 PUBLISHER = 1
-ACTIONS = ("preview", "build", "verify", "export", "cook")
+ACTIONS = ("preview", "graybox", "build", "verify", "export", "cook")
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
 CHANNELS = {"base_color", "normal", "orm", "ao", "roughness", "metallic"}
 FINISH = {
@@ -30,7 +30,13 @@ def valid_name(value):
 
 
 def validate_finish(spec):
-    require(fields(spec, set(), {*FINISH, "uv_mode", "lightmap_resolution"}), "Unexpected finish field.")
+    require(fields(spec, set(), {*FINISH, "uv_mode", "lightmap_resolution", "part_bevels"}), "Unexpected finish field.")
+    overrides = spec.get("part_bevels", {})
+    require(isinstance(overrides, dict), "part_bevels must map object aliases to bevel settings.")
+    for label, local in overrides.items():
+        require(local and fields(local, set(), {"bevel_cm", "bevel_segments", "bevel_angle_deg"}),
+                f"Invalid bevel settings for {label}.")
+        validate_finish(local)
     for key, limits in FINISH.items():
         if key in spec:
             require(bounded(spec[key], *limits), f"Invalid {key}. Expected {limits}.")
@@ -67,7 +73,7 @@ def material(spec, base):
     return {**spec, "textures": paths}, {**spec, "textures": hashes}
 
 
-def geometry(editor, source, base):
+def geometry(editor, source, base, *, source_shapes=None):
     if fields(source, {"document", "revision"}):
         doc, rev = source["document"], source["revision"]
         require(type(rev) is int and 1 <= rev <= 999, "Select a saved geometry revision.")
@@ -93,15 +99,18 @@ def geometry(editor, source, base):
         raise BlockoutError("INVALID_ASSET", "Provide a shape, batch path, or document and revision.")
     require("heightfield" not in content, "A Landscape cannot be published as a Static Mesh.")
     rows = compiled(doc, rev, content)["objects"]
+    if source_shapes is not None:
+        for alias, item in content["objects"].items():
+            source_shapes[alias] = content["definitions"][item["definition"]]
     require(all(row["shape"]["kind"] != "asset" for row in rows),
             "Use generated shapes. A UE asset reference already has its own UVs and materials.")
     return rows
 
 
-def prepare(editor, recipe):
+def prepare(editor, recipe, *, quality=None):
     data = read_path(recipe)
     require(fields(data, {"schema_version", "name", "source", "materials"},
-                   {"slots", "pivot_cm", "finish", "collision", "nanite", "folder"})
+                   {"slots", "pivot_cm", "finish", "collision", "nanite", "folder", "quality", "hero", "design"})
             and data["schema_version"] == "1.0", "Expected a game-asset 1.0 recipe.")
     name = data["name"]
     root = data.get("folder", "/Game/ALCT/Assets")
@@ -117,27 +126,46 @@ def prepare(editor, recipe):
     require(type(nanite) is bool, "nanite must be boolean.")
     finish = data.get("finish", {})
     validate_finish(finish)
+    from .hero import configure
+
+    from . import design
+
+    requested = design.quality_for(data)
+    require(requested in ("standard", "hero"), "Invalid asset quality.")
     materials = data["materials"]
     require(isinstance(materials, dict) and materials and all(valid_name(k) for k in materials)
             and len({k.lower() for k in materials}) == len(materials), "Use distinct ASCII material slot names.")
     params, hashes = {}, {}
     for key, spec in sorted(materials.items()):
         params[key], hashes[key] = material(spec, recipe.parent)
-    rows = geometry(editor, data["source"], recipe.parent)
+    extra = configure({**data, "quality": requested}, finish, requested if quality is None else quality)
+    source_shapes = {}
+    rows = geometry(editor, data["source"], recipe.parent, source_shapes=source_shapes)
     parts = {obj["label"] for obj in rows if obj["shape"]["kind"] != "anchor"}
     require(parts, "No solid geometry to publish.")
+    if "design" in data:
+        design.validate(data["design"], rows, "hero" in extra, source_shapes)
+        extra["design"] = data["design"]
+    if "part_bevels" in finish:
+        require(finish["part_bevels"].keys() <= parts, "Unknown object in part_bevels.")
+        if "hero" not in extra:
+            require(quality == "standard" and requested == "hero", "part_bevels requires Hero quality.")
+            finish.pop("part_bevels")
     slots = data.get("slots", {})
     require(isinstance(slots, dict) and slots.keys() <= parts, "Unknown object in slots.")
     if len(params) == 1:
         slots = {part: slots.get(part, next(iter(params))) for part in parts}
     require(slots.keys() == parts and all(isinstance(s, str) for s in slots.values())
             and set(slots.values()) == params.keys(), "Assign each solid to a material slot and use every slot.")
-    settings = dict(name=name, finish=finish, pivot_cm=pivot, slots=slots, collision=collision, nanite=nanite)
+    settings = dict(name=name, finish=finish, pivot_cm=pivot, slots=slots, collision=collision, nanite=nanite, **extra)
     signature = digest(dict(publisher=PUBLISHER, geometry=rows, materials=hashes, **settings))
     folder = f"{root}/{name}_{signature[:12]}"
     require(len(folder) + len(max(params, key=len)) + len(name) + 16 <= 240, "Shorten the output package path.")
     target = content_path(editor, folder)
     job = dict(folder=folder, signature=signature, materials=params, **settings)
+    if "reference" in job.get("design", {}):
+        from .reference import bind
+        job["reference_context"] = bind(job["design"], recipe.parent, source_shapes)
     return job, rows, target
 
 
@@ -167,21 +195,51 @@ def stage_project(editor):
     return Editor(project, editor.executable)
 
 
-def publish(editor, recipe, action):
+def publish(editor, recipe, action, *, quality=None, reviewed=None, review_note=None):
     require(action in ACTIONS, "Unknown asset action.")
-    job, rows, target = prepare(editor, recipe)
+    job, rows, target = prepare(editor, recipe, quality=quality)
+    planned = "hero" in job and "design" in job
+    require((reviewed is None and review_note is None) or
+            (action == "build" and "hero" in job and isinstance(reviewed, str)
+             and isinstance(review_note, str) and review_note.strip()),
+            "Use --reviewed and --review-note together for a Hero build.")
     package = job["folder"] + "/SM_" + job["name"]
     report = dict(mesh=package, signature=job["signature"], parts=len(job["slots"]),
                   material_slots=list(job["materials"]), collision=job["collision"], nanite=job["nanite"])
+    if "hero" in job:
+        report.update(quality="hero", hero={"options": job["hero"]})
+    if "design" in job:
+        report.update(design=job["design"], graybox_review_required=planned)
+    if "reference_context" in job:
+        report["reference"] = job["reference_context"]["summary"]
     if action == "preview":
         return {**report, "exists": target.exists(), "finish": job["finish"], "slots": job["slots"]}
     with editor.apply_lock():
+        if action == "graybox":
+            from .graybox import preview
+
+            require("hero" in job, "Use a close-up design or Hero quality for graybox review.")
+            return {**report, "graybox": preview(editor, stage_project(editor), job, rows)}
         if action == "build" and not target.exists():
+            if planned:
+                require(reviewed, "Run asset graybox, inspect the views and pass --reviewed and --review-note.",
+                        "GRAYBOX_REQUIRED")
             stage = stage_project(editor)
+            if "hero" in job:
+                from . import hero
+
+                job, report["hero"] = hero.build(editor, stage, job, rows, reviewed=reviewed, review_note=review_note)
+            elif "reference_context" in job:
+                from .reference import standard
+                report["reference_check"] = standard(editor, stage, job, rows)
             report["geometry"] = stage.run("asset_build", objects=rows, **job)
             # Verify serialized assets in a fresh process before publishing any file.
             report["verified"] = stage.run("asset_verify", **job)
-            require(prepare(editor, recipe)[0]["signature"] == job["signature"],
+            if "hero" in job:
+                hero.validate(Path(report["hero"]["directory"]), job)
+                hero.check_published(job, report["verified"])
+            current, _, destination = prepare(editor, recipe, quality=quality)
+            require(current["signature"] == job["signature"] and destination == target,
                     "Source changed while publishing.", "STALE_STATE")
             output = content_path(stage, job["folder"])
             require(output.is_dir() and not target.exists(), f"Output folder occupied: {target}", "ASSET_CONFLICT")
@@ -190,7 +248,14 @@ def publish(editor, recipe, action):
             report["created"] = True
         else:
             require(target.is_dir(), "Build this recipe before verifying or cooking it.", "ASSET_NOT_FOUND")
+            if "hero" in job:
+                from . import hero
+
+                saved = editor.saved / "assets" / (digest(package) + ".build.json")
+                job, report["hero"] = hero.existing(editor, job, saved)
             report["verified"] = editor.run("asset_verify", export_fbx=action == "export", **job)
+            if "hero" in job:
+                hero.check_published(job, report["verified"])
             report["created"] = False
         if action == "cook":
             from .asset_cook import cook

@@ -1,0 +1,60 @@
+{
+  "schema_version": "2.0",
+  "request_id": "surface_components_01",
+  "expected_revision": 0,
+  "ops": [
+    {
+      "op": "shape.define", "id": "duct",
+      "shape": {
+        "kind": "profile_sweep",
+        "path_cm": [[0,0,0], [0,0,15], [6,0,30], [20,0,40]],
+        "first_axis": [1,0,0],
+        "profiles_cm": [
+          [[-7,-5], [7,-5], [7,5], [-7,5]],
+          [[-7,-5], [7,-5], [7,5], [-7,5]],
+          [[-6,-4], [6,-4], [6,4], [-6,4]],
+          [[-5,-3], [5,-3], [5,3], [-5,3]]
+        ],
+        "wall_cm": 1,
+        "normal_angle_deg": 42
+      }
+    },
+    {
+      "op": "shape.define", "id": "panel",
+      "shape": {
+        "kind": "bezier_patch",
+        "control_points_cm": [
+          [[-24,-15,0], [-8,-15,4], [8,-15,4], [24,-15,0]],
+          [[-24,-5,2], [-8,-5,6], [8,-5,6], [24,-5,2]],
+          [[-24,5,2], [-8,5,6], [8,5,6], [24,5,2]],
+          [[-24,15,0], [-8,15,4], [8,15,4], [24,15,0]]
+        ],
+        "segments": [12,8],
+        "thickness_cm": 2,
+        "cuts": [
+          {"kind": "hole", "uv_bounds": [0.125,0.25,0.375,0.75]},
+          {"kind": "recess", "uv_bounds": [0.625,0.25,0.875,0.75], "depth_cm": 0.8}
+        ],
+        "normal_angle_deg": 42
+      }
+    },
+    {
+      "op": "shape.define", "id": "cover",
+      "shape": {
+        "kind": "profile_sweep",
+        "path_cm": [[0,0,0], [0,0,24]],
+        "first_axis": [1,0,0],
+        "profiles_cm": [[[-12,-8], [12,-8], [12,8], [-12,8]]],
+        "fillets": [
+          {"index": 2, "radius_cm": 5, "segments": 8},
+          {"index": 3, "radius_cm": 5, "segments": 8}
+        ],
+        "wall_cm": 1.5,
+        "normal_angle_deg": 36
+      }
+    },
+    {"op": "object.create", "id": "curved_duct", "definition": "duct", "location_cm": [-60,0,20]},
+    {"op": "object.create", "id": "curved_panel", "definition": "panel", "location_cm": [0,0,20]},
+    {"op": "object.create", "id": "rounded_cover", "definition": "cover", "location_cm": [60,0,20]}
+  ]
+}

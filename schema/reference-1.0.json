@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ALCT Reference Study 1.0",
+  "description": "A subject is enough for discovery. Analysis and binding additionally check local files, camera calibration, geometry choices, evidence and unresolved dimensions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["subject"],
+  "properties": {
+    "subject": {"$ref": "#/$defs/subject"},
+    "parts": {
+      "type": "object", "maxProperties": 512,
+      "propertyNames": {"$ref": "#/$defs/text", "not": {"const": "*"}},
+      "additionalProperties": {"$ref": "#/$defs/part"}
+    },
+    "gaps": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/gap"}},
+    "views": {
+      "type": "object", "maxProperties": 64,
+      "propertyNames": {"$ref": "#/$defs/text"},
+      "additionalProperties": {"$ref": "#/$defs/view"}
+    },
+    "findings": {"type": "array", "maxItems": 256, "items": {"$ref": "#/$defs/finding"}}
+  },
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "term": {"$ref": "#/$defs/text", "maxLength": 144, "description": "Short public search term. Never include a path, URL or private identifier."},
+    "aliases": {"type": "array", "maxItems": 5, "items": {"$ref": "#/$defs/term"}},
+    "subject": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "name"],
+      "properties": {
+        "name": {"$ref": "#/$defs/term"},
+        "variant": {"$ref": "#/$defs/term"},
+        "kind": {"enum": ["real", "unknown", "original", "fictional"]},
+        "search": {"enum": ["auto", "offline", "provided_only"], "default": "auto"},
+        "aliases": {"$ref": "#/$defs/aliases"},
+        "official_domains": {
+          "type": "array", "maxItems": 4,
+          "items": {"type": "string", "maxLength": 253, "pattern": "^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)+[a-zA-Z]{2,63}$"}
+        }
+      }
+    },
+    "part": {
+      "type": "object", "additionalProperties": false, "required": ["part"],
+      "properties": {
+        "part": {"$ref": "#/$defs/term", "description": "Name of the component on the specific subject."},
+        "feature": {"$ref": "#/$defs/term", "description": "Generic substructure term used separately from the model name."},
+        "confidence": {"enum": ["confirmed", "tentative", "unknown"]},
+        "aliases": {"$ref": "#/$defs/aliases"},
+        "detail": {"$ref": "#/$defs/term"},
+        "angle": {"$ref": "#/$defs/term"},
+        "uncertainty": {"$ref": "#/$defs/text"},
+        "reason": {"$ref": "#/$defs/text"},
+        "method": {"enum": ["box", "stairs", "sphere", "torus", "extrusion", "profile_loft", "profile_sweep", "tube_sweep", "mesh", "bezier_patch", "sdf", "radial_deform"]},
+        "traits": {
+          "type": "array", "uniqueItems": true,
+          "items": {"enum": ["assembly", "hollow", "curved_path", "double_curvature", "variable_section", "constant_section", "primitive", "opening", "repeated", "recess"]},
+          "not": {"allOf": [{"contains": {"const": "constant_section"}}, {"contains": {"const": "variable_section"}}]}
+        }
+      }
+    },
+    "gap": {
+      "type": "object", "additionalProperties": false, "required": ["group", "detail"],
+      "properties": {
+        "group": {"$ref": "#/$defs/text", "maxLength": 128},
+        "detail": {"$ref": "#/$defs/term"},
+        "angle": {"$ref": "#/$defs/term"},
+        "part": {"$ref": "#/$defs/term"},
+        "feature": {"$ref": "#/$defs/term"},
+        "aliases": {"$ref": "#/$defs/aliases"}
+      }
+    },
+    "url": {"type": "string", "pattern": "^https?://[^\\s/@]+"},
+    "finding": {
+      "type": "object", "additionalProperties": false, "required": ["group", "origin", "url", "match", "note"],
+      "properties": {
+        "group": {"$ref": "#/$defs/text"},
+        "origin": {"enum": ["instance", "structure"]},
+        "url": {"$ref": "#/$defs/url"},
+        "variant": {"$ref": "#/$defs/text"},
+        "match": {"$ref": "#/$defs/text"},
+        "note": {"$ref": "#/$defs/text"}
+      }
+    },
+    "projection": {
+      "description": "Fixed 2x4 affine or 3x4 pinhole map from pivot-relative UE centimetres into original image pixels.",
+      "type": "array", "minItems": 2, "maxItems": 3,
+      "items": {
+        "type": "array", "minItems": 4, "maxItems": 4,
+        "items": {"type": "number", "minimum": -1e10, "maximum": 1e10}
+      }
+    },
+    "tolerance": {"type": "number", "minimum": 0, "maximum": 16384},
+    "line": {
+      "type": "object", "additionalProperties": false, "required": ["axis", "at", "tolerance_px"],
+      "properties": {
+        "axis": {"enum": ["x", "y"]},
+        "at": {"type": "integer", "minimum": 0, "maximum": 16383},
+        "tolerance_px": {"$ref": "#/$defs/tolerance"}
+      }
+    },
+    "view": {
+      "type": "object", "additionalProperties": false, "required": ["file", "group", "origin"],
+      "properties": {
+        "file": {"$ref": "#/$defs/text", "description": "Local image path relative to the study file."},
+        "group": {"$ref": "#/$defs/text", "description": "Part key, or * for the whole assembly."},
+        "origin": {"enum": ["provided", "instance", "structure"]},
+        "url": {"$ref": "#/$defs/url"},
+        "match": {"$ref": "#/$defs/text"},
+        "variant": {"$ref": "#/$defs/text"},
+        "channel": {"enum": ["dark", "light", "alpha"], "default": "dark"},
+        "threshold": {"type": "integer", "minimum": 0, "maximum": 255},
+        "min_area": {"type": "integer", "minimum": 1, "maximum": 16777216},
+        "roi": {
+          "description": "Pixels [left, top, right, bottom], right and bottom exclusive.",
+          "type": "array", "minItems": 4, "maxItems": 4,
+          "items": {"type": "integer", "minimum": 0, "maximum": 16384}
+        },
+        "projection": {"$ref": "#/$defs/projection"},
+        "visibility": {"enum": ["isolated", "visible"], "default": "visible"},
+        "min_iou": {"type": "number", "minimum": 1e-8, "maximum": 1},
+        "max_edge_px": {"$ref": "#/$defs/tolerance"},
+        "max_hole_delta": {"type": "integer", "minimum": 0, "default": 0},
+        "lines": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/line"}}
+      },
+      "if": {"properties": {"origin": {"const": "provided"}}},
+      "then": {"properties": {"url": false, "match": false, "variant": false}},
+      "else": {"required": ["url", "match"]},
+      "dependentSchemas": {
+        "projection": {"required": ["min_iou", "max_edge_px"], "properties": {"origin": {"enum": ["provided", "instance"]}}}
+      },
+      "dependentRequired": {
+        "visibility": ["projection"], "min_iou": ["projection"], "max_edge_px": ["projection"],
+        "max_hole_delta": ["projection"], "lines": ["projection"]
+      }
+    }
+  }
+}

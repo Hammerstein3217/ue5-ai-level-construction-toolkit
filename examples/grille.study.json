@@ -1,0 +1,13 @@
+{
+  "subject": {"name": "Ventilation grille", "kind": "original", "search": "offline"},
+  "parts": {
+    "panel": {"part": "Cover plate", "feature": "ventilation slots", "confidence": "confirmed",
+              "traits": ["constant_section", "opening", "repeated"]}
+  },
+  "views": {
+    "face": {"file": "grille-face.png", "origin": "provided", "group": "panel",
+             "projection": [[10,0,0,120],[0,-10,0,56]], "min_iou": 0.96, "max_edge_px": 1.5},
+    "edge": {"file": "grille-edge.png", "origin": "provided", "group": "panel",
+             "projection": [[10,0,0,120],[0,0,-10,21]], "min_iou": 0.96, "max_edge_px": 1.5}
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0", "name": "ReferenceGrille",
+  "source": {"shape": {
+    "kind": "extrusion", "height_cm": 1,
+    "outline_cm": [[-10,-4],[10,-4],[10,4],[-10,4]],
+    "holes_cm": [
+      [[-6.5,-2],[-5.5,-2],[-5.5,2],[-6.5,2]],
+      [[-0.5,-2],[0.5,-2],[0.5,2],[-0.5,2]],
+      [[5.5,-2],[6.5,-2],[6.5,2],[5.5,2]]
+    ]
+  }},
+  "design": {
+    "use":"closeup",
+    "reference":{"file":"grille.study.json","lock":"fb77f1a120fd13e09a02301da3140315c709367f967ae3e9ae8217a0f7e3fcfe"},
+    "groups":{"panel":{
+      "objects":["body"],"form":"constant","basis":"observed","focus":true,
+      "evidence":"Front drawing shows three slots. Edge drawing establishes plate depth.",
+      "reason":"The wall profile is constant along its thickness.",
+      "size_cm":[20,8,1],"tolerance_cm":0.01,
+      "probes":[{"axis":"z","at_cm":[3,0],"hits_cm":[0,1]}]
+    }}
+  },
+  "materials":{"Paint":{"base_color":[0.07,0.12,0.16],"roughness":0.4,"metallic":0.05}},
+  "finish":{"bevel_cm":0.03,"bevel_segments":2},
+  "hero":{"resolution":512,"samples":4,"review_size":384,"rounds":2},
+  "collision":"complex"
+}
